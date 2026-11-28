@@ -7253,10 +7253,12 @@ void intgame_examine_item(int64_t pc_obj, int64_t item_obj, char* str)
         mes_get_msg(intgame_mes_file, &mes_file_entry);
 
         if (is_identified) {
+            // 0x555501: a positive store is a charge count, a negative one
+            // means unlimited uses.
             if (value > 0) {
-                snprintf(buffer, sizeof(buffer), "%s: +", mes_file_entry.str);
-            } else {
                 snprintf(buffer, sizeof(buffer), "%s: %d", mes_file_entry.str, value);
+            } else {
+                snprintf(buffer, sizeof(buffer), "%s: +", mes_file_entry.str);
             }
         } else {
             snprintf(buffer, sizeof(buffer), "%s: ??", mes_file_entry.str);
