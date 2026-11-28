@@ -974,7 +974,10 @@ static bool main_save_to_slot(const char* name, int mes_num, const char* fallbac
     char description[64];
     char pattern[TIG_MAX_PATH];
     char path[TIG_MAX_PATH];
-    TigFindFileData find_file_data;
+    TigFileList file_list;
+    unsigned int index;
+    char fname[COMPAT_MAX_FNAME];
+    char ext[COMPAT_MAX_EXT];
     SDL_Time now;
     SDL_DateTime dt;
 
@@ -999,14 +1002,17 @@ static bool main_save_to_slot(const char* name, int mes_num, const char* fallbac
         snprintf(description, sizeof(description), "%s", label);
     }
 
+    // List through the file repositories, like the save list does: "save"
+    // lives in the module folder, not next to the executable, so a plain
+    // directory search (tig_find_first_file) finds nothing there.
     snprintf(pattern, sizeof(pattern), "save\\%s*.gsi", name);
-    if (tig_find_first_file(pattern, &find_file_data)) {
-        do {
-            snprintf(path, sizeof(path), "save\\%s", find_file_data.name);
-            tig_file_remove(path);
-        } while (tig_find_next_file(&find_file_data));
+    tig_file_list_create(&file_list, pattern);
+    for (index = 0; index < file_list.count; index++) {
+        compat_splitpath(file_list.entries[index].path, NULL, NULL, fname, ext);
+        snprintf(path, sizeof(path), "save\\%s%s", fname, ext);
+        tig_file_remove(path);
     }
-    tig_find_close(&find_file_data);
+    tig_file_list_destroy(&file_list);
 
     return gamelib_save(name, description);
 }
