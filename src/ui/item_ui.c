@@ -105,8 +105,11 @@ void item_ui_activate(int64_t owner_obj, int64_t item_obj)
         || ((*tgt_ptr & TGT_SELF) != 0
             && (*tgt_ptr & TGT_TILE) == 0)
         || *tgt_ptr == TGT_OBJ_RADIUS) {
+        // 0x571C66: the item is applied at the owner's location. CE called
+        // spell_ui_apply() here, which casts the spell picked in the spell
+        // book (none), so self/area scrolls just closed the inventory.
         target_descriptor_set_loc(&td, obj_field_int64_get(owner_obj, OBJ_F_LOCATION));
-        spell_ui_apply(&td);
+        item_ui_apply(&td);
         return;
     }
 
