@@ -80,32 +80,49 @@ float anchor_of(uint c)
 
 float column_base(int2 q, float a)
 {
-    int2 param = q;
-    uint param_1 = code_at(param);
-    if (cls_of(param_1) != 3u)
+    bool _124 = q.x < 0;
+    bool _131;
+    if (!_124)
+    {
+        _131 = q.y < 0;
+    }
+    else
+    {
+        _131 = _124;
+    }
+    bool _140;
+    if (!_131)
+    {
+        _140 = q.x >= _57_u_rect.z;
+    }
+    else
+    {
+        _140 = _131;
+    }
+    bool _149;
+    if (!_140)
+    {
+        _149 = q.y >= _57_u_rect.w;
+    }
+    else
+    {
+        _149 = _140;
+    }
+    if (_149)
     {
         return -1000000.0f;
     }
-    for (int i = 1; i <= 200; i += 2)
+    uint g = u_gbuf.Load(int3(q, 0)).x;
+    if (((g >> uint(16)) & 15u) != 3u)
     {
-        int2 param_2 = q + int2(0, i);
-        uint cc = code_at(param_2);
-        if (cc == 4294967295u)
-        {
-            return -1000000.0f;
-        }
-        uint param_3 = cc;
-        uint k = cls_of(param_3);
-        if (k == 0u)
-        {
-            return clamp(float(q.y + i), a - 26.0f, a + 26.0f);
-        }
-        if (k != 3u)
-        {
-            return -1000000.0f;
-        }
+        return -1000000.0f;
     }
-    return -1000000.0f;
+    uint down = g >> uint(24);
+    if (down == 0u)
+    {
+        return -1000000.0f;
+    }
+    return clamp(float(q.y) + float(down), a - 26.0f, a + 26.0f);
 }
 
 void frag_main()

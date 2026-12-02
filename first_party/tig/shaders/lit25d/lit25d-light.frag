@@ -8,14 +8,17 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
     vec4 u_sundir;    // xyz = towards the sun, w = trace length
     vec4 u_grade;     // xyz = outdoor colour grade
     vec4 u_params;    // x = ambient, y = sun, z = time (s), w = night
-    ivec4 u_iparams;  // x = origin, y = mode, z = number of lights
+    ivec4 u_iparams;  // x = origin, y = mode, z = lights | shadowed lights << 8
     vec4 u_hd;        // HD tiles: x, y = a tile's top-left (G-buffer), z = scale, w = layers
     vec4 u_lpos[64];  // x, y (G-buffer), z, radius
     vec4 u_lcol[64];  // rgb, a = flicker
 };
 #define u_origin u_iparams.x
 #define u_mode u_iparams.y
-#define u_num_lights u_iparams.z
+#define u_num_lights (u_iparams.z & 255)
+// Lights are sorted by importance on the CPU; only the first ones cast
+// shadows (each shadowed light costs two ray marches per pixel).
+#define u_num_shadowed (u_iparams.z >> 8)
 #define u_skip u_iparams.w
 #define u_ambient u_params.x
 #define u_sun u_params.y
@@ -163,14 +166,21 @@ void main() {
         float att = 1.0 - dist / lp.w;
         att *= att;
         float fl = fract(u_lcol[i].a);
-        float fi = float(i);
+        // Flicker phase from the light's position, not its index: the CPU
+        // reorders lights every frame.
+        float fi = lp.x * 0.013 + lp.y * 0.007;
         att *= 1.0 + fl * (0.6 * sin(u_time * 6.1 + fi * 1.7) + 0.4 * sin(u_time * 13.7 + fi * 3.9));
         float ndl = max(dot(n, d / max(dist, 1.0)), 0.0) * 0.85 + 0.15;
-        vec3 side = normalize(vec3(-d.y, d.x, 0.0) + 1e-4) * 7.0;
-        float sh = (u_skip & 1) != 0 ? 1.0 : 0.5 * (trace(w, mix(w, lw + side * (jn - 0.5) * 2.0, 0.9), code, 16, jn)
-            + trace(w, mix(w, lw - side * (jn - 0.5) * 2.0, 0.9), code, 16, fract(jn + 0.5)));
-        acc += u_lcol[i].rgb * att * ndl * sh;
         float strength = dot(u_lcol[i].rgb, vec3(0.333));
+        // Faint tails and the less important lights are not worth two ray
+        // marches: they light without a shadow.
+        float sh = 1.0;
+        if ((u_skip & 1) == 0 && i < u_num_shadowed && att * strength > 0.02) {
+            vec3 side = normalize(vec3(-d.y, d.x, 0.0) + 1e-4) * 7.0;
+            sh = 0.5 * (trace(w, mix(w, lw + side * (jn - 0.5) * 2.0, 0.9), code, 16, jn)
+                + trace(w, mix(w, lw - side * (jn - 0.5) * 2.0, 0.9), code, 16, fract(jn + 0.5)));
+        }
+        acc += u_lcol[i].rgb * att * ndl * sh;
         shade = max(shade, (1.0 - sh) * att * strength);
         if (cls == 0u && !indoor && u_night > 0.0) {
             vec2 ls = vec2(lp.x, lp.y);

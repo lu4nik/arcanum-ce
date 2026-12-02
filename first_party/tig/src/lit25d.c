@@ -353,15 +353,75 @@ static bool lit_targets(int w, int h, int gw, int gh)
     return true;
 }
 
+// Copies the G-buffer for upload and adds where each wall pixel meets the
+// floor, for the geometry pass: the number of pixels straight down through
+// wall to the first floor pixel (1..200), or 0 when something else
+// (furniture, a critter, the edge) is in the way. Stored in the top byte of
+// wall pixels in the uploaded copy only (the game's G-buffer keeps its own
+// top byte, which carries character normals). The shader used to walk down
+// up to 100 texels per wall pixel, and repeat that for up to 48 neighbouring
+// columns when the walk failed: ~9 ms of GPU time on an M4 Max in a cave.
+// Here it is one bottom-up sweep into a byte map, then a plain top-down copy.
+static void lit_wall_base(uint32_t* dst, const uint32_t* src, int pitch_px, int w, int h)
+{
+    static uint8_t* down;
+    static size_t down_size;
+    size_t need = (size_t)w * (size_t)h;
+
+    if (down_size < need) {
+        uint8_t* p = (uint8_t*)SDL_realloc(down, need);
+        if (p == NULL) {
+            return;
+        }
+        down = p;
+        down_size = need;
+    }
+
+    // Bottom row: nothing known below it. 255 = unknown.
+    {
+        const uint32_t* s = src + (size_t)(h - 1) * (size_t)pitch_px;
+        uint8_t* o = down + (size_t)(h - 1) * (size_t)w;
+        for (int x = 0; x < w; x++) {
+            o[x] = ((s[x] >> 16) & 15u) == 0u ? 0 : 255;
+        }
+    }
+    for (int y = h - 2; y >= 0; y--) {
+        const uint32_t* s = src + (size_t)y * (size_t)pitch_px;
+        const uint8_t* b = down + (size_t)(y + 1) * (size_t)w;
+        uint8_t* o = down + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++) {
+            uint32_t cls = (s[x] >> 16) & 15u;
+            o[x] = cls == 0u ? 0 : (cls == 3u && b[x] < 200 ? (uint8_t)(b[x] + 1) : 255);
+        }
+    }
+
+    for (int y = 0; y < h; y++) {
+        const uint32_t* s = src + (size_t)y * (size_t)pitch_px;
+        const uint8_t* o = down + (size_t)y * (size_t)w;
+        uint32_t* d = dst + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++) {
+            uint32_t p = s[x];
+            if (((p >> 16) & 15u) == 3u) {
+                p = (p & 0xFFFFFFu) | ((uint32_t)(o[x] == 255 ? 0 : o[x]) << 24);
+            }
+            d[x] = p;
+        }
+    }
+}
+
 static void lit_upload(SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* tb, SDL_GPUTexture* tex,
-    const uint32_t* src, int pitch_px, int w, int h)
+    const uint32_t* src, int pitch_px, int w, int h, bool wall_base)
 {
     uint8_t* up = (uint8_t*)SDL_MapGPUTransferBuffer(lit_device, tb, true);
     if (up == NULL) {
         return;
     }
-    for (int y = 0; y < h; y++) {
-        memcpy(up + (size_t)y * (size_t)w * 4, src + (size_t)y * (size_t)pitch_px, (size_t)w * 4);
+    if (wall_base) {
+        lit_wall_base((uint32_t*)up, src, pitch_px, w, h);
+    } else {
+        for (int y = 0; y < h; y++) {
+            memcpy(up + (size_t)y * (size_t)w * 4, src + (size_t)y * (size_t)pitch_px, (size_t)w * 4);
+        }
     }
     SDL_UnmapGPUTransferBuffer(lit_device, tb);
 
@@ -430,6 +490,61 @@ static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
     }
 }
 
+// Light budget. Every light costs a little per pixel; a shadowed one costs two
+// ray marches per pixel it reaches, which is what made busy scenes (lava,
+// spell effects, many torches) slow. Lights are ranked by how much they can
+// show on screen; only the best LIT_MAX_ACTIVE are used and only the first
+// LIT_MAX_SHADOWED cast shadows. ARCANUM_LIT25D_LIGHTS=<active>,<shadowed>
+// overrides both (benchmarks).
+#define LIT_MAX_ACTIVE 32
+#define LIT_MAX_SHADOWED 8
+
+static int lit_max_active = -1;
+static int lit_max_shadowed = -1;
+
+static float lit_importance(const TigLit25dLight* l)
+{
+    float cx = (float)lit_frame.width * 0.5f;
+    float cy = (float)lit_frame.height * 0.5f;
+    float dx = SDL_fabsf(l->x - cx) - cx;
+    float dy = SDL_fabsf(l->y - cy) - cy;
+    float off = (dx > 0.0f ? dx : 0.0f) + (dy > 0.0f ? dy : 0.0f);
+    float strength = (l->r + l->g + l->b) * (1.0f / 3.0f);
+    // Lamps with a flame read as the scene's real light sources.
+    float lamp = l->flicker >= 1.0f ? 1.5f : 1.0f;
+    // A light mostly off screen shows little of its pool.
+    float vis = l->radius > off ? (l->radius - off) / l->radius : 0.0f;
+    return strength * l->radius * vis * lamp;
+}
+
+static int lit_compare_importance(const void* a, const void* b)
+{
+    float ia = lit_importance((const TigLit25dLight*)a);
+    float ib = lit_importance((const TigLit25dLight*)b);
+    return ia < ib ? 1 : (ia > ib ? -1 : 0);
+}
+
+static void lit_budget_lights(void)
+{
+    if (lit_max_active < 0) {
+        const char* e = SDL_getenv("ARCANUM_LIT25D_LIGHTS");
+        lit_max_active = LIT_MAX_ACTIVE;
+        lit_max_shadowed = LIT_MAX_SHADOWED;
+        if (e != NULL) {
+            const char* comma = SDL_strchr(e, ',');
+            lit_max_active = SDL_atoi(e);
+            if (comma != NULL) lit_max_shadowed = SDL_atoi(comma + 1);
+        }
+        if (lit_max_active < 0 || lit_max_active > TIG_LIT25D_MAX_LIGHTS) lit_max_active = TIG_LIT25D_MAX_LIGHTS;
+        if (lit_max_shadowed < 0) lit_max_shadowed = 0;
+        if (lit_max_shadowed > 255) lit_max_shadowed = 255;
+    }
+
+    if (lit_frame.num_lights > TIG_LIT25D_MAX_LIGHTS) lit_frame.num_lights = TIG_LIT25D_MAX_LIGHTS;
+    SDL_qsort(lit_frame.lights, (size_t)lit_frame.num_lights, sizeof(lit_frame.lights[0]), lit_compare_importance);
+    if (lit_frame.num_lights > lit_max_active) lit_frame.num_lights = lit_max_active;
+}
+
 static void lit_fill_uniforms(void)
 {
     LitUniforms* u = &lit_uniforms;
@@ -455,7 +570,7 @@ static void lit_fill_uniforms(void)
     u->params[3] = lit_frame.night;
     u->iparams[0] = lit_frame.origin_y;
     u->iparams[1] = lit_mode;
-    u->iparams[2] = n;
+    u->iparams[2] = n | ((n < lit_max_shadowed ? n : lit_max_shadowed) << 8);
     { const char* e = SDL_getenv("ARCANUM_LIT25D_SKIP"); u->iparams[3] = e ? SDL_atoi(e) : 0; }
     u->hd[0] = (float)lit_frame.tile_x;
     u->hd[1] = (float)lit_frame.tile_y;
@@ -494,12 +609,13 @@ bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint3
         return false;
     }
     static int bench = -1;
-    static Uint64 b_cpu, b_wait, b_copy;
+    static Uint64 b_cpu, b_wait, b_copy, b_gbuf;
     static int b_n;
     if (bench < 0) bench = SDL_getenv("ARCANUM_FLIP_BENCH") != NULL;
     Uint64 t0 = SDL_GetTicksNS();
 
     lit_place_lamps(src, src_pitch_px, w, h);
+    lit_budget_lights();
     lit_fill_uniforms();
 
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(lit_device);
@@ -508,8 +624,10 @@ bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint3
     }
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-    lit_upload(copy, lit_color_up, lit_color_tex, src, src_pitch_px, w, h);
-    lit_upload(copy, lit_gbuf_up, lit_gbuf_tex, lit_frame.gbuf, lit_frame.gbuf_pitch, lit_frame.width, lit_frame.height);
+    lit_upload(copy, lit_color_up, lit_color_tex, src, src_pitch_px, w, h, false);
+    Uint64 tg = SDL_GetTicksNS();
+    lit_upload(copy, lit_gbuf_up, lit_gbuf_tex, lit_frame.gbuf, lit_frame.gbuf_pitch, lit_frame.width, lit_frame.height, true);
+    b_gbuf += SDL_GetTicksNS() - tg;
     SDL_EndGPUCopyPass(copy);
 
     // Pass 1: geometry.
@@ -597,8 +715,8 @@ bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint3
         b_cpu += t1 - t0;
         b_wait += t2 - t1;
         if (++b_n == 300) {
-            SDL_Log("Lit bench: cpu+upload %.2f ms, gpu wait %.2f ms, lights %d", b_cpu / 3e8, b_wait / 3e8, lit_frame.num_lights);
-            b_cpu = b_wait = 0;
+            SDL_Log("Lit bench: cpu+upload %.2f ms (G-buffer %.2f), gpu wait %.2f ms, lights %d", b_cpu / 3e8, b_gbuf / 3e8, b_wait / 3e8, lit_frame.num_lights);
+            b_cpu = b_wait = b_gbuf = 0;
             b_n = 0;
         }
     }
@@ -798,7 +916,7 @@ void tig_lit25d_hd_apply(uint32_t* frame, int pitch_px, int w, int h, int scale,
         return;
     }
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-    lit_upload(copy, lit_hd_upbuf, lit_up_tex, frame, pitch_px, w, h);
+    lit_upload(copy, lit_hd_upbuf, lit_up_tex, frame, pitch_px, w, h, false);
     SDL_EndGPUCopyPass(copy);
 
     SDL_GPUColorTargetInfo target;

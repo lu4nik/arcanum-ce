@@ -349,23 +349,22 @@ void frag_main()
     float3 acc = 0.0f.xxx;
     float3 glow = 0.0f.xxx;
     float shade = 0.0f;
-    float _1005;
-    for (int i_2 = 0; i_2 < _87_u_iparams.z; i_2++)
+    for (int i_2 = 0; i_2 < (_87_u_iparams.z & 255); i_2++)
     {
         float4 lp = _87_u_lpos[i_2];
         float3 lw = float3(lp.x, lp.y * 2.0f, lp.z);
         float3 d = lw - w;
-        bool _904 = cls == 3u;
-        bool _911;
-        if (_904)
+        bool _906 = cls == 3u;
+        bool _913;
+        if (_906)
         {
-            _911 = d.y < (-6.0f);
+            _913 = d.y < (-6.0f);
         }
         else
         {
-            _911 = _904;
+            _913 = _906;
         }
-        if (_911)
+        if (_913)
         {
             continue;
         }
@@ -381,16 +380,33 @@ void frag_main()
         float att = 1.0f - (dist / lp.w);
         att *= att;
         float fl = frac(_87_u_lcol[i_2].w);
-        float fi = float(i_2);
+        float fi = (lp.x * 0.0130000002682209014892578125f) + (lp.y * 0.007000000216066837310791015625f);
         att *= (1.0f + (fl * ((0.60000002384185791015625f * sin((_87_u_params.z * 6.099999904632568359375f) + (fi * 1.7000000476837158203125f))) + (0.4000000059604644775390625f * sin((_87_u_params.z * 13.69999980926513671875f) + (fi * 3.900000095367431640625f))))));
         float ndl = (max(dot(n, d / max(dist, 1.0f).xxx), 0.0f) * 0.85000002384185791015625f) + 0.1500000059604644775390625f;
-        float3 side = normalize(float3(-d.y, d.x, 0.0f) + 9.9999997473787516355514526367188e-05f.xxx) * 7.0f;
-        if ((_87_u_iparams.w & 1) != 0)
+        float strength = dot(_87_u_lcol[i_2].xyz, 0.333000004291534423828125f.xxx);
+        float sh = 1.0f;
+        bool _1008 = (_87_u_iparams.w & 1) == 0;
+        bool _1016;
+        if (_1008)
         {
-            _1005 = 1.0f;
+            _1016 = i_2 < (_87_u_iparams.z >> 8);
         }
         else
         {
+            _1016 = _1008;
+        }
+        bool _1024;
+        if (_1016)
+        {
+            _1024 = (att * strength) > 0.0199999995529651641845703125f;
+        }
+        else
+        {
+            _1024 = _1016;
+        }
+        if (_1024)
+        {
+            float3 side = normalize(float3(-d.y, d.x, 0.0f) + 9.9999997473787516355514526367188e-05f.xxx) * 7.0f;
             float3 param_19 = w;
             float3 param_20 = lerp(w, lw + ((side * (jn - 0.5f)) * 2.0f), 0.89999997615814208984375f.xxx);
             uint param_21 = code;
@@ -401,23 +417,21 @@ void frag_main()
             uint param_26 = code;
             int param_27 = 16;
             float param_28 = frac(jn + 0.5f);
-            _1005 = 0.5f * (trace(param_19, param_20, param_21, param_22, param_23) + trace(param_24, param_25, param_26, param_27, param_28));
+            sh = 0.5f * (trace(param_19, param_20, param_21, param_22, param_23) + trace(param_24, param_25, param_26, param_27, param_28));
         }
-        float sh = _1005;
         acc += (((_87_u_lcol[i_2].xyz * att) * ndl) * sh);
-        float strength = dot(_87_u_lcol[i_2].xyz, 0.333000004291534423828125f.xxx);
         shade = max(shade, ((1.0f - sh) * att) * strength);
-        bool _1085 = (cls == 0u) && (!indoor);
-        bool _1091;
-        if (_1085)
+        bool _1107 = (cls == 0u) && (!indoor);
+        bool _1113;
+        if (_1107)
         {
-            _1091 = _87_u_params.w > 0.0f;
+            _1113 = _87_u_params.w > 0.0f;
         }
         else
         {
-            _1091 = _1085;
+            _1113 = _1107;
         }
-        if (_1091)
+        if (_1113)
         {
             float2 ls = float2(lp.x, lp.y);
             float2 dd = float2(q) - ls;
@@ -426,7 +440,7 @@ void frag_main()
             glow += ((((_87_u_lcol[i_2].xyz * streak) * sh) * 0.1599999964237213134765625f) * _87_u_params.w);
         }
     }
-    for (int i_3 = 0; i_3 < _87_u_iparams.z; i_3++)
+    for (int i_3 = 0; i_3 < (_87_u_iparams.z & 255); i_3++)
     {
         if (_87_u_lcol[i_3].w < 1.0f)
         {
@@ -441,17 +455,17 @@ void frag_main()
     float3 m = acc * (0.699999988079071044921875f / max(_87_u_params.x, 0.3499999940395355224609375f));
     m /= (1.0f.xxx + (m * 0.699999988079071044921875f));
     float3 outc = (src * (1.0f.xxx + (m * 1.5f))) * (1.0f - (0.449999988079071044921875f * min(shade * 1.60000002384185791015625f, 1.0f)));
-    bool _1250 = ((_87_u_params.y > 0.0f) && (cls != 4u)) && (!indoor);
-    bool _1257;
-    if (_1250)
+    bool _1273 = ((_87_u_params.y > 0.0f) && (cls != 4u)) && (!indoor);
+    bool _1280;
+    if (_1273)
     {
-        _1257 = (_87_u_iparams.w & 2) == 0;
+        _1280 = (_87_u_iparams.w & 2) == 0;
     }
     else
     {
-        _1257 = _1250;
+        _1280 = _1273;
     }
-    if (_1257)
+    if (_1280)
     {
         float3 sd = normalize(_87_u_sundir.xyz);
         float3 t1 = normalize(cross(sd, float3(0.0f, 0.0f, 1.0f)));
@@ -469,16 +483,16 @@ void frag_main()
             sh_1 += trace(param_29, param_30, param_31, param_32, param_33);
         }
         sh_1 *= 0.33329999446868896484375f;
-        float _1336;
+        float _1359;
         if (cls == 0u)
         {
-            _1336 = 1.0f;
+            _1359 = 1.0f;
         }
         else
         {
-            _1336 = 0.800000011920928955078125f + (0.4000000059604644775390625f * max(dot(n, sd), 0.0f));
+            _1359 = 0.800000011920928955078125f + (0.4000000059604644775390625f * max(dot(n, sd), 0.0f));
         }
-        float facing = _1336;
+        float facing = _1359;
         if (cls == 2u)
         {
             float3 fill = normalize(float3(-sd.x, 1.0f, 0.89999997615814208984375f));
@@ -486,29 +500,29 @@ void frag_main()
         }
         outc *= lerp(1.0f, facing * lerp(0.60000002384185791015625f, 1.0f, sh_1), _87_u_params.y);
     }
-    bool _1382 = cls == 4u;
-    bool _1390;
-    if (!_1382)
+    bool _1405 = cls == 4u;
+    bool _1413;
+    if (!_1405)
     {
-        _1390 = (_87_u_iparams.w & 4) != 0;
+        _1413 = (_87_u_iparams.w & 4) != 0;
     }
     else
     {
-        _1390 = _1382;
+        _1413 = _1405;
     }
-    float _1391;
-    if (_1390)
+    float _1414;
+    if (_1413)
     {
-        _1391 = 0.0f;
+        _1414 = 0.0f;
     }
     else
     {
         float3 param_34 = w;
         uint param_35 = code;
         float param_36 = jn;
-        _1391 = ambient_occlusion(param_34, param_35, param_36);
+        _1414 = ambient_occlusion(param_34, param_35, param_36);
     }
-    float ao = _1391;
+    float ao = _1414;
     outc *= (1.0f - (0.37999999523162841796875f * ao));
     if (!indoor)
     {

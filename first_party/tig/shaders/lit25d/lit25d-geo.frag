@@ -13,7 +13,7 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
 };
 #define u_origin u_iparams.x
 #define u_mode u_iparams.y
-#define u_num_lights u_iparams.z
+#define u_num_lights (u_iparams.z & 255)
 #define u_skip u_iparams.w
 #define u_ambient u_params.x
 #define u_sun u_params.y
@@ -33,18 +33,16 @@ float anchor_of(uint c) {
     if (s >= 32768) s -= 65536;
     return float(s);
 }
-// Floor line under a wall pixel: walk down through wall pixels to the first
-// floor pixel. Anything else in between (furniture in front) = unknown.
+// Floor line under a wall pixel. The CPU stores, in the top byte of wall
+// pixels, how far down through wall the first floor pixel is (0 = something
+// else is in the way: unknown).
 float column_base(ivec2 q, float a) {
-    if (cls_of(code_at(q)) != 3u) return -1e6;
-    for (int i = 1; i <= 200; i += 2) {
-        uint cc = code_at(q + ivec2(0, i));
-        if (cc == NONE) return -1e6;
-        uint k = cls_of(cc);
-        if (k == 0u) return clamp(float(q.y + i), a - 26.0, a + 26.0);
-        if (k != 3u) return -1e6;
-    }
-    return -1e6;
+    if (q.x < 0 || q.y < 0 || q.x >= u_rect.z || q.y >= u_rect.w) return -1e6;
+    uint g = texelFetch(u_gbuf, q, 0).r;
+    if (((g >> 16) & 15u) != 3u) return -1e6;
+    uint down = g >> 24;
+    if (down == 0u) return -1e6;
+    return clamp(float(q.y) + float(down), a - 26.0, a + 26.0);
 }
 void main() {
     ivec2 q = ivec2(gl_FragCoord.xy);
