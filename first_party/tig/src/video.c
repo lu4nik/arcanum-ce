@@ -367,6 +367,32 @@ bool tig_video_has_xbrz(void)
 // 720 game rows, snapped to an integer scale when one is close, never below
 // 800x600. A fixed scale (percent, e.g. 250 = x2.5) can be forced instead.
 static int tig_video_scale_percent;
+static Uint64 tig_video_frame_ns;
+static Uint64 tig_video_frame_due_ns;
+
+void tig_video_set_max_fps(int fps)
+{
+    tig_video_frame_ns = fps > 0 ? SDL_NS_PER_SECOND / (Uint64)fps : 0;
+    tig_video_frame_due_ns = 0;
+}
+
+// Local tweak: frame rate cap (MaxFPS in HighRes/config.ini). The game and
+// its smoothing/lighting passes run once per presented frame, so on a 120 Hz
+// screen a 60 cap halves the GPU and CPU work. Frames are due on an even
+// grid; a late frame restarts the grid instead of rushing to catch up.
+static void tig_video_frame_cap(void)
+{
+    if (tig_video_frame_ns == 0) {
+        return;
+    }
+    Uint64 now = SDL_GetTicksNS();
+    if (tig_video_frame_due_ns == 0 || now > tig_video_frame_due_ns + tig_video_frame_ns) {
+        tig_video_frame_due_ns = now;
+    } else if (now < tig_video_frame_due_ns) {
+        SDL_DelayPrecise(tig_video_frame_due_ns - now);
+    }
+    tig_video_frame_due_ns += tig_video_frame_ns;
+}
 
 void tig_video_set_scale(int percent)
 {
@@ -756,6 +782,7 @@ int tig_video_flip(void)
 
     tig_video_capture();
 
+    tig_video_frame_cap();
     SDL_RenderPresent(tig_video_state.renderer);
 
     return TIG_OK;

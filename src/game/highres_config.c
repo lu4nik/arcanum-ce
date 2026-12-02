@@ -54,6 +54,7 @@ void highres_config_reset(void)
     highres_config.renderer = 0;
     highres_config.wheel_scroll = 24;
     highres_config.auto_save = 10;
+    highres_config.max_fps = 0;
     highres_config.gamepad = true;
     highres_config.gamepad_cursor_speed = 900;
     highres_config.gamepad_pan_speed = 1100;
@@ -141,6 +142,8 @@ void highres_config_parse_line(char* line)
         highres_config.renderer = value == 1 ? 1 : 0;
     } else if (SDL_strcasecmp(key_start, "AutoSave") == 0) {
         highres_config.auto_save = value >= 0 ? value : 0;
+    } else if (SDL_strcasecmp(key_start, "MaxFPS") == 0) {
+        highres_config.max_fps = value >= 10 ? value : 0;
     } else if (SDL_strcasecmp(key_start, "SmoothUI") == 0) {
         highres_config.smooth_ui = value != 0;
     } else if (SDL_strcasecmp(key_start, "Gamepad") == 0) {

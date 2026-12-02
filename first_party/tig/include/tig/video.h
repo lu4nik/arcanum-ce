@@ -125,6 +125,8 @@ void tig_video_set_overlay_visible(bool visible);
 // Local tweak: save the next presented frame as a BMP (testing aid).
 void tig_video_capture_next_frame(const char* path);
 void tig_video_set_scale(int percent);
+// Local tweak: caps presented frames per second (0 = no cap).
+void tig_video_set_max_fps(int fps);
 void tig_video_logical_size_for(int pixel_width, int pixel_height, int percent, int* width_ptr, int* height_ptr);
 bool tig_video_screen_pixels(int* width_ptr, int* height_ptr);
 // Local tweak: false keeps UI windows (and their text) as crisp pixels.

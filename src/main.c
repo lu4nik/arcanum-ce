@@ -286,6 +286,7 @@ int main(int argc, char** argv)
     // Local tweak: Width/Height 0 = automatic (tig video picks the size from
     // the screen), Scale forces the factor used for it.
     tig_video_set_scale(highres_config->scale);
+    tig_video_set_max_fps(highres_config->max_fps);
     init_info.bpp = 32;
     init_info.art_file_path_resolver = name_resolve_path;
     init_info.art_id_reset_func = name_normalize_aid;
