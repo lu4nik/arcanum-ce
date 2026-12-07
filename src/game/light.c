@@ -178,6 +178,34 @@ static int light_buffers_lock_cnt;
 // 0x603408
 static tig_color_t light_indoor_color;
 
+// Local experiment: overcast weather dims and greys the outdoor ambient
+// colour. The light scheme's own colour is kept so the dim can change.
+static tig_color_t light_outdoor_base;
+static int light_weather_dim; // 0..100
+
+static tig_color_t light_weather_tint(tig_color_t color)
+{
+    if (light_weather_dim <= 0) {
+        return color;
+    }
+
+    float f = (float)light_weather_dim / 100.0f;
+    float r = (float)tig_color_get_red(color);
+    float g = (float)tig_color_get_green(color);
+    float b = (float)tig_color_get_blue(color);
+    float grey = (r + g + b) / 3.0f;
+    float mix = 0.6f * f;
+    // Clouds take away daylight, not the night: an already dark (night)
+    // ambient is hardly dimmed further, or rainy nights go black.
+    float day = (grey - 50.0f) / 130.0f;
+    day = day < 0.0f ? 0.0f : (day > 1.0f ? 1.0f : day);
+    float dark = 1.0f - 0.3f * f * day;
+    r = (r + (grey * 0.90f - r) * mix) * dark;
+    g = (g + (grey * 0.94f - g) * mix) * dark;
+    b = (b + (grey * 1.00f - b) * mix) * dark;
+    return tig_color_make((int)r, (int)g, (int)b);
+}
+
 // 0x60340C
 static bool light_hardware_accelerated;
 
@@ -227,6 +255,7 @@ bool light_init(GameInitInfo* init_info)
     }
 
     light_outdoor_color = tig_color_make(255, 255, 255);
+    light_outdoor_base = light_outdoor_color;
     light_indoor_color = tig_color_make(255, 255, 255);
 
     light_ambient_palettes_init();
@@ -362,7 +391,8 @@ tig_color_t light_get_indoor_color(void)
 void light_set_colors(tig_color_t indoor_color, tig_color_t outdoor_color)
 {
     light_indoor_color = indoor_color;
-    light_outdoor_color = outdoor_color;
+    light_outdoor_base = outdoor_color;
+    light_outdoor_color = light_weather_tint(outdoor_color);
     light_ambient_palettes_init();
 
     if (light_enabled) {
@@ -2549,4 +2579,20 @@ void light_invalidate_rect(TigRect* rect, bool invalidate_objects)
     if (invalidate_objects) {
         object_invalidate_rect(&dirty_rect);
     }
+}
+
+void light_set_weather_dim(int dim)
+{
+    if (dim < 0) {
+        dim = 0;
+    } else if (dim > 100) {
+        dim = 100;
+    }
+
+    if (dim == light_weather_dim) {
+        return;
+    }
+
+    light_weather_dim = dim;
+    light_set_colors(light_indoor_color, light_outdoor_base);
 }

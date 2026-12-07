@@ -940,6 +940,11 @@ void object_draw(GameDrawInfo* draw_info)
                                                                         : TIG_LIT25D_CLASS_OBJECT;
                                                                     if (tig_art_tile_id_type_get(tile_art_id_at(loc)) == 0) {
                                                                         object_lit_cls |= TIG_LIT25D_INDOOR;
+                                                                        // Local experiment (weather): inside a building whose roof is
+                                                                        // lifted (the player is in), walls and things stay out of the fog.
+                                                                        if (roof_is_covered_loc(loc, true) && !roof_is_covered_loc(loc, false)) {
+                                                                            object_lit_cls |= TIG_LIT25D_REVEALED;
+                                                                        }
                                                                     }
                                                                 }
                                                                 object_enqueue_blit(&art_blit_info, order);

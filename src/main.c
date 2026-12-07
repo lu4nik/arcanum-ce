@@ -12,6 +12,7 @@
 #include <tig/tig.h>
 
 #include "game/lit25d.h"
+#include "game/weather.h"
 #include "game/ai.h"
 #include "game/anim.h"
 #include "game/combat.h"
@@ -656,6 +657,11 @@ void main_loop(void)
                         mainmenu_ui_feedback_loading_completed();
                         break;
                     case SDL_SCANCODE_F11:
+                        if (tig_kb_get_modifier(SDL_KMOD_SHIFT)) {
+                            // Local experiment: cycle the weather.
+                            weather_cycle();
+                            break;
+                        }
                         if (gamelib_cheat_level_get() >= 3) {
                             for (index = 0; index < SPELL_COUNT; index++) {
                                 spell_add(pc_obj, index, true);

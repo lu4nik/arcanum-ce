@@ -6,12 +6,13 @@ layout(set = 2, binding = 2) uniform sampler2D u_geo;
 layout(std140, set = 3, binding = 0) uniform LitUniforms {
     ivec4 u_rect;     // G-buffer x, y, w, h on screen
     vec4 u_sundir;    // xyz = towards the sun, w = trace length
-    vec4 u_grade;     // xyz = outdoor colour grade
+    vec4 u_grade;     // xyz = outdoor colour grade, w = wet ground (rain)
     vec4 u_params;    // x = ambient, y = sun, z = time (s), w = night
     ivec4 u_iparams;  // x = origin, y = mode, z = lights | shadowed lights << 8
     vec4 u_hd;        // HD tiles: x, y = a tile's top-left (G-buffer), z = scale, w = layers
     vec4 u_lpos[64];  // x, y (G-buffer), z, radius
     vec4 u_lcol[64];  // rgb, a = flicker
+    vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096)
 };
 #define u_origin u_iparams.x
 #define u_mode u_iparams.y
@@ -24,6 +25,8 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
 #define u_sun u_params.y
 #define u_time u_params.z
 #define u_night u_params.w
+#define u_wet u_grade.w
+#define u_fog u_weather.x
 
 layout(location = 0) out vec4 frag;
 
@@ -91,11 +94,42 @@ float ambient_occlusion(vec3 w, uint self_code, float j) {
     return clamp(occ / 12.8, 0.0, 1.0);
 }
 
+// Contact shadow: a tight, dark ring of occlusion right where walls and
+// things meet the ground (the wide AO above is too soft to ground them).
+float contact_occlusion(vec3 w, uint self_code, float j) {
+    float occ = 0.0;
+    for (int k = 0; k < 8; k++) {
+        float a = (float(k) + j) * 0.785398;
+        vec2 d = vec2(cos(a), sin(a));
+        occ += solid_at(w + vec3(d * 4.0, 2.0), self_code);
+        occ += 0.7 * solid_at(w + vec3(d * 9.0, 3.0), self_code);
+    }
+    return clamp(occ / 9.0, 0.0, 1.0);
+}
+
+// Value noise that repeats every `period` cells (the view's world offset is
+// passed mod 4096, so the pattern must tile at that size).
+float fog_hash(vec2 c, float period) {
+    c = mod(c, period);
+    return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453);
+}
+float fog_noise(vec2 p, float period) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = fog_hash(i, period);
+    float b = fog_hash(i + vec2(1.0, 0.0), period);
+    float c = fog_hash(i + vec2(0.0, 1.0), period);
+    float d = fog_hash(i + vec2(1.0, 1.0), period);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 float luma(ivec2 p) { return dot(texelFetch(u_color, p, 0).rgb, vec3(0.299, 0.587, 0.114)); }
 
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec3 src = texelFetch(u_color, p, 0).rgb;
+    float stone = smoothstep(0.06, 0.32, dot(src, vec3(0.299, 0.587, 0.114)));
     ivec2 q = p - u_rect.xy;
     uint code = code_at(q);
     if (code == NONE || (u_skip & 8) != 0) { frag = vec4(src, 1.0); return; }
@@ -141,6 +175,26 @@ void main() {
         }
     }
 
+    // Water: whole water tiles, and the water half of shore tiles (told by
+    // its smooth, dark, greenish look).
+    bool water = false;
+    if (cls == 0u && !indoor) {
+        uint wb = (code >> 21) & 3u;
+        float l = dot(src, vec3(0.299, 0.587, 0.114));
+        bool calm = abs(gx) + abs(gy) < 0.035;
+        water = (wb & 1u) != 0u || ((wb & 2u) != 0u && calm && src.g >= src.r * 0.95 && l < 0.42);
+    }
+
+    // Rain: wet ground and walls go darker and a little richer.
+    bool natural = ((code >> 23) & 1u) != 0u;
+    // Only paving gets a mirror-like film of water; grass just darkens.
+    bool wet_floor = cls == 0u && !indoor && u_wet > 0.0 && !water && !natural;
+    if (u_wet > 0.0 && !indoor && !water && (cls == 0u || cls == 3u || cls == 4u)) {
+        float k = u_wet * (cls == 0u ? 1.0 : 0.5);
+        float l = dot(src, vec3(0.299, 0.587, 0.114));
+        src = mix(src, mix(vec3(l), src, 1.18) * 0.70, k);
+    }
+
     if (u_mode == 2) {
         vec3 tint = cls == 0u ? vec3(0.1, 0.15, 0.4) : cls == 1u ? vec3(1.0, 0.8, 0.3)
             : cls == 2u ? vec3(1.0, 0.3, 0.3) : cls == 3u ? vec3(0.3, 1.0, 0.4) : vec3(0.7, 0.4, 1.0);
@@ -180,14 +234,31 @@ void main() {
             sh = 0.5 * (trace(w, mix(w, lw + side * (jn - 0.5) * 2.0, 0.9), code, 16, jn)
                 + trace(w, mix(w, lw - side * (jn - 0.5) * 2.0, 0.9), code, 16, fract(jn + 0.5)));
         }
-        acc += u_lcol[i].rgb * att * ndl * sh;
+        // Water hardly scatters lamp light; it mirrors it instead (below).
+        acc += u_lcol[i].rgb * att * ndl * sh * (water ? 0.25 : 1.0);
         shade = max(shade, (1.0 - sh) * att * strength);
-        if (cls == 0u && !indoor && u_night > 0.0) {
+        if (water) {
+            // Lamps mirrored in the water: a soft column towards the viewer,
+            // blurrier when the rain roughens the surface.
+            vec2 dd = vec2(q) - vec2(lp.x, lp.y);
+            float below = smoothstep(-4.0, 20.0, dd.y);
+            float wide = 90.0 + 160.0 * u_wet;
+            float mirror = exp(-dd.x * dd.x / wide - dd.y * dd.y / 16000.0) * below;
+            glow += u_lcol[i].rgb * mirror * 0.4 * (0.25 + 0.75 * max(u_night, u_wet));
+        } else if (cls == 0u && !indoor && !natural && (u_night > 0.0 || wet_floor)) {
             vec2 ls = vec2(lp.x, lp.y);
             vec2 dd = vec2(q) - ls;
             float below = smoothstep(-4.0, 10.0, dd.y);
             float streak = exp(-dd.x * dd.x / 60.0 - dd.y * dd.y / 3200.0) * below;
             glow += u_lcol[i].rgb * streak * sh * 0.16 * u_night;
+            if (wet_floor) {
+                // A wet street mirrors lamps as long streaks towards the
+                // viewer, broken up by the cobbles and trembling with the rain.
+                float mirror = exp(-dd.x * dd.x / 260.0 - dd.y * dd.y / 9000.0) * below;
+                float pool = exp(-dot(dd, dd) / 3000.0);
+                float catchlight = 0.45 + 0.55 * stone;
+                glow += u_lcol[i].rgb * (mirror * 0.35 + pool * 0.12) * catchlight * sh * u_wet * (0.35 + 0.65 * u_night);
+            }
         }
     }
     for (int i = 0; i < u_num_lights; i++) {
@@ -199,6 +270,10 @@ void main() {
         vec2 dd = vec2(q) - flame;
         float r2 = dot(dd, dd);
         glow += u_lcol[i].rgb * (exp(-r2 / 260.0) * 0.35 + exp(-r2 / 2400.0) * 0.12) * (0.35 + 0.65 * u_night);
+        // In fog every lamp wears a wide halo.
+        if (u_fog > 0.0 && (!indoor || cls == 3u || cls == 4u) && !(cls != 0u && ((code >> 21) & 1u) != 0u)) {
+            glow += u_lcol[i].rgb * exp(-r2 / 16000.0) * 0.20 * u_fog * (0.4 + 0.6 * u_night);
+        }
     }
 
     vec3 m = acc * (0.7 / max(u_ambient, 0.35));
@@ -229,7 +304,44 @@ void main() {
 
     float ao = (cls == 4u || (u_skip & 4) != 0) ? 0.0 : ambient_occlusion(w, code, jn);
     outc *= 1.0 - 0.38 * ao;
+    // Grounding (ARCANUM_LIT25D_SKIP bit 16 turns it off): contact shadow on
+    // the ground at the foot of walls and things, and walls and things get
+    // darker towards their foot.
+    if ((u_skip & 16) == 0) {
+        if (cls == 0u) {
+            float co = contact_occlusion(w, code, jn);
+            outc *= 1.0 - 0.45 * co;
+            ao = max(ao, co);
+        } else if (cls == 1u || cls == 3u) {
+            float foot = 1.0 - smoothstep(0.0, cls == 3u ? 34.0 : 12.0, max(w.z, 0.0));
+            outc *= 1.0 - (cls == 3u ? 0.28 : 0.22) * foot * foot;
+        }
+    }
     if (!indoor) outc *= u_grade.xyz;
+    if (wet_floor) {
+        outc += vec3(0.035, 0.040, 0.050) * u_wet * stone * (1.0 - 0.7 * u_night) * (1.0 - ao);
+    }
+    // Ground fog: drifting banks anchored to the world, thick at the ground
+    // and thinning with height, so people and lamps stand out of it. Lamps
+    // light the fog around them.
+    // Building walls, roofs and the signs and doors on them stand on indoor
+    // tiles too: they are seen from the street, so they get fog; only the
+    // inside (floor and people, seen with the roof lifted) stays clear.
+    // Except inside a building the player has entered (roof lifted).
+    bool revealed = cls != 0u && ((code >> 21) & 1u) != 0u;
+    bool fog_here = (!indoor || cls == 1u || cls == 3u || cls == 4u) && !revealed;
+    if (u_fog > 0.0 && fog_here) {
+        vec2 pw = vec2(q) + u_weather.yz;
+        vec2 drift = vec2(u_time * 7.0, u_time * 2.5);
+        float n = 0.6 * fog_noise((pw + drift) / 128.0, 32.0)
+            + 0.4 * fog_noise((pw + drift * 1.8) / 64.0, 64.0);
+        float bank = 0.35 + 0.65 * smoothstep(0.25, 0.8, n);
+        float low = exp(-max(w.z, 0.0) / 55.0);
+        float amount = clamp(u_fog * (0.12 + 0.62 * bank * low), 0.0, 0.8);
+        vec3 fogc = vec3(0.60, 0.64, 0.68) * mix(1.0, 0.18, u_night) * u_grade.xyz;
+        fogc += acc * 0.30 / (1.0 + dot(acc, vec3(0.333)) * 0.5);
+        outc = mix(outc, fogc, amount);
+    }
     outc += glow;
     frag = vec4(min(outc, vec3(1.0)), 1.0);
 }

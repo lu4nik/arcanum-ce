@@ -252,6 +252,13 @@ static SDL_Texture* tig_video_overlay_texture;
 static bool tig_video_overlay_failed;
 static char tig_video_capture_path[256];
 
+static TigVideoWorldOverlayFunc tig_video_world_overlay;
+
+void tig_video_set_world_overlay(TigVideoWorldOverlayFunc func)
+{
+    tig_video_world_overlay = func;
+}
+
 void tig_video_capture_next_frame(const char* path)
 {
     SDL_strlcpy(tig_video_capture_path, path, sizeof(tig_video_capture_path));
@@ -745,6 +752,38 @@ int tig_video_flip(void)
                 SDL_BlitSurface(unlit_surface, &rr, lit_surface, &rr);
             }
             tig_video_state.surface = lit_surface;
+        }
+    }
+
+    // Local experiment: world overlay (weather), drawn on a copy of the frame
+    // like the lighting pass, with interface windows put back on top.
+    if (tig_video_world_overlay != NULL
+        && SDL_BYTESPERPIXEL(unlit_surface->format) == 4
+        && tig_video_world_overlay(NULL, 0, unlit_surface->w, unlit_surface->h)) {
+        SDL_Surface* dst = tig_video_state.surface;
+        if (dst == unlit_surface) {
+            static SDL_Surface* overlay_surface;
+            if (overlay_surface != NULL && (overlay_surface->w != unlit_surface->w || overlay_surface->h != unlit_surface->h)) {
+                SDL_DestroySurface(overlay_surface);
+                overlay_surface = NULL;
+            }
+            if (overlay_surface == NULL) {
+                overlay_surface = SDL_CreateSurface(unlit_surface->w, unlit_surface->h, unlit_surface->format);
+            }
+            dst = overlay_surface;
+            if (dst != NULL) {
+                SDL_BlitSurface(unlit_surface, NULL, dst, NULL);
+            }
+        }
+        if (dst != NULL
+            && tig_video_world_overlay((uint32_t*)dst->pixels, dst->pitch / 4, dst->w, dst->h)) {
+            TigRect rects[64];
+            int num_rects = tig_window_overlay_rects(unlit_surface->w, unlit_surface->h, rects, 64);
+            for (int r = 0; r < num_rects; r++) {
+                SDL_Rect rr = { rects[r].x, rects[r].y, rects[r].width, rects[r].height };
+                SDL_BlitSurface(unlit_surface, &rr, dst, &rr);
+            }
+            tig_video_state.surface = dst;
         }
     }
 

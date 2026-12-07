@@ -52,6 +52,7 @@ typedef struct LitUniforms {
     float hd[4]; // tile top-left x, y (G-buffer), scale, layers
     float lpos[TIG_LIT25D_MAX_LIGHTS * 4];
     float lcol[TIG_LIT25D_MAX_LIGHTS * 4];
+    float weather[4]; // fog, world offset x, y (mod 4096)
 } LitUniforms;
 
 static SDL_GPUDevice* lit_device;
@@ -564,6 +565,7 @@ static void lit_fill_uniforms(void)
     u->grade[0] = lit_frame.grade[0];
     u->grade[1] = lit_frame.grade[1];
     u->grade[2] = lit_frame.grade[2];
+    u->grade[3] = lit_frame.wet;
     u->params[0] = lit_frame.ambient;
     u->params[1] = lit_frame.sun;
     u->params[2] = (float)(SDL_GetTicks() % 3600000) / 1000.0f;
@@ -576,6 +578,10 @@ static void lit_fill_uniforms(void)
     u->hd[1] = (float)lit_frame.tile_y;
     u->hd[2] = 3.0f;
     u->hd[3] = (float)lit_atlas_layers;
+    u->weather[0] = lit_frame.fog;
+    u->weather[1] = lit_frame.world_x;
+    u->weather[2] = lit_frame.world_y;
+    u->weather[3] = 0.0f;
     for (int i = 0; i < n; i++) {
         const TigLit25dLight* l = &lit_frame.lights[i];
         u->lpos[i * 4 + 0] = l->x;

@@ -25,6 +25,14 @@ extern "C" {
 #define TIG_LIT25D_CLASS_ROOF 4
 // Added to a class: the pixel stands on an indoor tile (no sun there).
 #define TIG_LIT25D_INDOOR 16
+// Objects and walls inside a building with its roof lifted (bit 21; on
+// floors that bit means water instead).
+#define TIG_LIT25D_REVEALED 32
+// Floor codes: water tile / edge tile that is partly water.
+#define TIG_LIT25D_WATER_ALL (1u << 21)
+#define TIG_LIT25D_WATER_EDGE (1u << 22)
+// Floor codes: natural ground (grass, dirt), dull when wet.
+#define TIG_LIT25D_NATURAL (1u << 23)
 
 typedef struct TigLit25dLight {
     float x; // window coords of the light's ground point
@@ -51,6 +59,10 @@ typedef struct TigLit25dFrame {
     float sun_reach; // how far shadows are traced, world units
     float grade[3]; // outdoor colour grade for the time of day
     float night; // 0 day .. 1 night
+    float wet; // 0 dry .. 1 soaked (rain on the ground)
+    float fog; // 0 clear .. 1 thick ground fog
+    float world_x; // world position of the G-buffer's top-left, mod 4096
+    float world_y;
     int tile_x; // G-buffer coords of some floor tile's top-left (HD tiles)
     int tile_y;
     int num_lights;

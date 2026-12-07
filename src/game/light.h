@@ -56,6 +56,7 @@ void light_get_color_components(unsigned int color, uint8_t* red, uint8_t* green
 tig_color_t light_get_outdoor_color(void);
 tig_color_t light_get_indoor_color(void);
 void light_set_colors(tig_color_t indoor_color, tig_color_t outdoor_color);
+void light_set_weather_dim(int dim);
 void light_start_animating(Light* light);
 void light_stop_animating(Light* light);
 bool light_timeevent_process(TimeEvent* timeevent);

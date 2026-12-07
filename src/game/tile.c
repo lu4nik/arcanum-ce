@@ -739,7 +739,10 @@ void tile_draw_iso(GameDrawInfo* draw_info)
 
                                     // Local experiment (lit25d): mark indoor floor so the sun skips it.
                                     int lit_slot = lit25d_active() ? lit25d_hd_slot(art_blit_info.art_id) : -1;
-                                    if ((tile_type == 0 || lit_slot >= 0) && lit25d_active()) {
+                                    int lit_water = lit25d_active() && tile_type != 0 ? a_name_tile_water_parts(art_blit_info.art_id) : 0;
+                                    // Natural ground needs no mark unless it is also water.
+                                    int lit_mark = lit_water & 3;
+                                    if ((tile_type == 0 || lit_slot >= 0 || lit_mark != 0 || lit_water != 0) && lit25d_active()) {
                                         TigArtBlitInfo lit_info = art_blit_info;
                                         TigRect lit_dst;
                                         TigRect lit_src;
@@ -751,7 +754,7 @@ void tile_draw_iso(GameDrawInfo* draw_info)
                                             lit_info.flags = 0;
                                             lit_info.src_rect = &lit_src;
                                             lit_info.dst_rect = &lit_dst;
-                                            lit25d_blit_floor(&lit_info, tile_type == 0, lit_slot);
+                                            lit25d_blit_floor(&lit_info, tile_type == 0, lit_slot, lit_water);
                                         }
                                     }
 

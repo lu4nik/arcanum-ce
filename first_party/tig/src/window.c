@@ -1890,3 +1890,22 @@ int tig_window_overlay_rects(int screen_width, int screen_height, TigRect* rects
 
     return count;
 }
+
+tig_window_handle_t tig_window_top_fullscreen(int screen_width, int screen_height)
+{
+    for (int index = tig_window_num_windows - 1; index >= 0; index--) {
+        TigWindow* win = &(windows[tig_window_handle_to_index(tig_window_stack[index])]);
+        if ((win->flags & TIG_WINDOW_HIDDEN) != 0) {
+            continue;
+        }
+
+        if (win->frame.x <= 0
+            && win->frame.y <= 0
+            && win->frame.x + win->frame.width >= screen_width
+            && win->frame.y + win->frame.height >= screen_height) {
+            return tig_window_stack[index];
+        }
+    }
+
+    return TIG_WINDOW_HANDLE_INVALID;
+}

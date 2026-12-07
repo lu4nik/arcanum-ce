@@ -10,6 +10,7 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
     vec4 u_hd;        // HD tiles: x, y = a tile's top-left (G-buffer), z = scale, w = layers
     vec4 u_lpos[64];  // x, y (G-buffer), z, radius
     vec4 u_lcol[64];  // rgb, a = flicker
+    vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096)
 };
 #define u_origin u_iparams.x
 #define u_mode u_iparams.y

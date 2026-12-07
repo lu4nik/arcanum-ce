@@ -1962,3 +1962,39 @@ bool load_roof_data(void)
 
     return true;
 }
+
+// Local experiment (lit25d): which of a tile's two terrains are water
+// (bits 0, 1), and bit 2 if the tile is natural ground (grass, dirt). Edge
+// tiles blend two terrains; the flags of each come from its own name list.
+int a_name_tile_water_parts(tig_art_id_t aid)
+{
+    int parts = 0;
+
+    if (aid == TIG_ART_ID_INVALID) {
+        return 0;
+    }
+
+    int type = tig_art_tile_id_type_get(aid);
+    int nums[2] = { tig_art_tile_id_num1_get(aid), tig_art_tile_id_num2_get(aid) };
+    int flips[2] = { tig_art_tile_id_flippable1_get(aid), tig_art_tile_id_flippable2_get(aid) };
+
+    for (int k = 0; k < 2; k++) {
+        // Water is told by its footstep sound: canals ("outdoor sewer") and
+        // deep water are not sinkable, they block walking.
+        int sound;
+        if (type) {
+            sound = flips[k] ? outdoor_flippable_tile_sounds[nums[k]] : outdoor_non_flippable_tile_sounds[nums[k]];
+        } else {
+            sound = flips[k] ? indoor_flippable_tile_sounds[nums[k]] : indoor_non_flippable_tile_sounds[nums[k]];
+        }
+        if (sound == TILE_SOUND_WATER) {
+            parts |= 1 << k;
+        }
+    }
+
+    if (a_name_tile_is_natural(aid)) {
+        parts |= 4;
+    }
+
+    return parts;
+}

@@ -108,6 +108,7 @@ set(SRCS
     "src/game/light_scheme.h"
     "src/game/light.c"
     "src/game/lit25d.c"
+    "src/game/weather.c"
     "src/game/light.h"
     "src/game/location.c"
     "src/game/location.h"

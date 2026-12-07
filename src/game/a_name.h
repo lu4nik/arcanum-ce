@@ -19,6 +19,9 @@ bool a_name_tile_aid_to_fname(tig_art_id_t aid, char* fname, size_t maxlen);
 bool sub_4EBA30(tig_art_id_t a, tig_art_id_t b);
 bool a_name_tile_is_blocking(tig_art_id_t aid);
 bool a_name_tile_is_sinkable(tig_art_id_t aid);
+// Local experiment: bit 0 = first terrain of the tile is water, bit 1 =
+// second, bit 2 = natural ground.
+int a_name_tile_water_parts(tig_art_id_t aid);
 bool a_name_tile_is_slippery(tig_art_id_t aid);
 bool a_name_tile_is_natural(tig_art_id_t aid);
 bool a_name_tile_is_soundproof(tig_art_id_t aid);

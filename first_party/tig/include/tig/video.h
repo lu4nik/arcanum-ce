@@ -127,6 +127,13 @@ void tig_video_capture_next_frame(const char* path);
 void tig_video_set_scale(int percent);
 // Local tweak: caps presented frames per second (0 = no cap).
 void tig_video_set_max_fps(int fps);
+
+// Local experiment: an overlay drawn over the game world at present time
+// (weather). Called with pixels == NULL to ask whether it has anything to
+// draw; then with a copy of the frame (XRGB8888) to draw into. Interface
+// windows above the world are restored from the plain frame afterwards.
+typedef bool (*TigVideoWorldOverlayFunc)(uint32_t* pixels, int pitch_px, int width, int height);
+void tig_video_set_world_overlay(TigVideoWorldOverlayFunc func);
 void tig_video_logical_size_for(int pixel_width, int pixel_height, int percent, int* width_ptr, int* height_ptr);
 bool tig_video_screen_pixels(int* width_ptr, int* height_ptr);
 // Local tweak: false keeps UI windows (and their text) as crisp pixels.

@@ -11,6 +11,7 @@
 #include "game/sector.h"
 #include "game/sector_block_list.h"
 #include "game/timeevent.h"
+#include "game/weather.h"
 
 #include <math.h>
 
@@ -240,7 +241,7 @@ void lit25d_blit(const TigArtBlitInfo* blit_info, int anchor_y, int cls)
 
     // Anchors are stored in G-buffer coordinates, like the pixels themselves
     // (the buffer starts LIT25D_MARGIN above and left of the window).
-    code = ((uint32_t)(anchor_y + LIT25D_MARGIN - lit25d_origin_y) & 0xFFFFu) | ((uint32_t)(cls & 31) << TIG_LIT25D_CLASS_SHIFT);
+    code = ((uint32_t)(anchor_y + LIT25D_MARGIN - lit25d_origin_y) & 0xFFFFu) | ((uint32_t)(cls & 63) << TIG_LIT25D_CLASS_SHIFT);
     for (int i = 0; i < 256; i++) {
         lit25d_palette.colors[i] = code;
     }
@@ -348,6 +349,9 @@ static bool lit25d_provide(TigLit25dFrame* frame)
         frame->grade[0] = (1.0f + 0.10f * golden) * (1.0f - 0.16f * night);
         frame->grade[1] = (1.0f - 0.01f * golden) * (1.0f - 0.08f * night);
         frame->grade[2] = (1.0f - 0.15f * golden) * (1.0f + 0.08f * night);
+        frame->wet = weather_wetness();
+        frame->fog = weather_fog();
+        weather_world_offset(-(float)LIT25D_MARGIN, -(float)LIT25D_MARGIN, &frame->world_x, &frame->world_y);
     }
 
     // Diagnostics every ~3 seconds with ARCANUM_LIT25D_LOG=1: clock, sun, how
@@ -983,7 +987,7 @@ int lit25d_hd_slot(tig_art_id_t art_id)
 
 // Floor tile into the G-buffer: class 0 (ground), the indoor flag and the HD
 // slot (+1) in the low 16 bits.
-void lit25d_blit_floor(const TigArtBlitInfo* blit_info, bool indoor, int slot)
+void lit25d_blit_floor(const TigArtBlitInfo* blit_info, bool indoor, int slot, int water)
 {
     TigArtBlitInfo info;
     TigRect src_rect;
@@ -997,6 +1001,16 @@ void lit25d_blit_floor(const TigArtBlitInfo* blit_info, bool indoor, int slot)
     code = (uint32_t)(slot + 1) & 0xFFFFu;
     if (indoor) {
         code |= (uint32_t)TIG_LIT25D_INDOOR << TIG_LIT25D_CLASS_SHIFT;
+    }
+    // Water: the whole tile, or an edge tile that is partly water (the shader
+    // then tells its water pixels by their look).
+    if ((water & 3) == 3) {
+        code |= TIG_LIT25D_WATER_ALL;
+    } else if ((water & 3) != 0) {
+        code |= TIG_LIT25D_WATER_EDGE;
+    }
+    if ((water & 4) != 0) {
+        code |= TIG_LIT25D_NATURAL;
     }
     if (code == 0) {
         return;

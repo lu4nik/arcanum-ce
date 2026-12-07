@@ -8,6 +8,7 @@ cbuffer LitUniforms : register(b0, space3)
     float4 _57_u_hd : packoffset(c5);
     float4 _57_u_lpos[64] : packoffset(c6);
     float4 _57_u_lcol[64] : packoffset(c70);
+    float4 _57_u_weather : packoffset(c134);
 };
 
 Texture2D<uint4> u_gbuf : register(t0, space2);
