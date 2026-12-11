@@ -102,6 +102,7 @@ static void map_disable_objects(void);
 static void map_obfuscate_name(char* str);
 static bool sub_411880(char** str, char* token);
 static void map_apply_obj_patch(int64_t obj, char* str);
+static void map_fix_jailed_npcs(void);
 
 // 0x59F058
 static const char* off_59F058[MAP_TYPE_COUNT] = {
@@ -1532,7 +1533,70 @@ bool map_load_mobile(const char* base_path, const char* save_path)
         }
     }
 
+    map_fix_jailed_npcs();
+
     return true;
+}
+
+typedef struct MapJailedNpc {
+    const char* oid;
+    int64_t cell_x;
+    int64_t cell_y;
+    int64_t night_x;
+    int64_t night_y;
+} MapJailedNpc;
+
+// CE: Vanilla data bug. The Ashbury jail prisoners (arcanum1-024-fixed)
+// carry ONF_WANDERS | ONF_WANDERS_IN_DARK, so they wander up to 4 tiles from
+// their standpoint, and their cell doors are only OPF_LOCKED, which
+// ai_attempt_open_portal lets any NPC open (as in the original). They walk
+// out of their cells. Guido's night standpoint is also on the cell's back
+// wall, so moving him there would lead him outside.
+//
+// Only while a prisoner is still jailed (his day standpoint is still his
+// cell; posting bail moves both standpoints out of the jail) stop him from
+// wandering and keep his night standpoint inside the cell. Applied on every
+// map load, after Rules\map.patch, so old saves get it too. A prisoner who
+// has already walked out goes back to his cell.
+static const MapJailedNpc map_jailed_npcs[] = {
+    // Jerrold Aymes (dlg 2901); his night standpoint is already in the cell.
+    { "G_fa355d0c_8308_4efb_b8c0_eed651cd4b5c", 32319, 62517, 32316, 62515 },
+    // Guido Lightouch (dlg 2902); night standpoint 32329,62514 is the wall.
+    { "G_5c29ea18_45b5_425d_b36c_f4f251f69536", 32327, 62517, 32329, 62515 },
+};
+
+static void map_fix_jailed_npcs(void)
+{
+    size_t idx;
+    ObjectID oid;
+    int64_t obj;
+    unsigned int flags;
+
+    for (idx = 0; idx < SDL_arraysize(map_jailed_npcs); idx++) {
+        const MapJailedNpc* npc = &(map_jailed_npcs[idx]);
+
+        if (!objid_id_from_str(&oid, npc->oid)) {
+            continue;
+        }
+
+        obj = obj_pool_perm_lookup(oid);
+        if (obj == OBJ_HANDLE_NULL
+            || obj_field_int32_get(obj, OBJ_F_TYPE) != OBJ_TYPE_NPC) {
+            continue;
+        }
+
+        if (obj_field_int64_get(obj, OBJ_F_NPC_STANDPOINT_DAY) != location_make(npc->cell_x, npc->cell_y)) {
+            continue;
+        }
+
+        flags = obj_field_int32_get(obj, OBJ_F_NPC_FLAGS);
+        if ((flags & (ONF_WANDERS | ONF_WANDERS_IN_DARK)) != 0) {
+            flags &= ~(ONF_WANDERS | ONF_WANDERS_IN_DARK);
+            obj_field_int32_set(obj, OBJ_F_NPC_FLAGS, flags);
+        }
+
+        obj_field_int64_set(obj, OBJ_F_NPC_STANDPOINT_NIGHT, location_make(npc->night_x, npc->night_y));
+    }
 }
 
 // 0x411450
