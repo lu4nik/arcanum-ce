@@ -906,6 +906,10 @@ static mes_file_handle_t intgame_mes_file;
 // 0x64C508
 static tig_window_handle_t intgame_big_window_handle;
 
+// Local tweak: a bigger stand-in for the big window (see
+// intgame_big_window_lock_wide).
+static tig_window_handle_t intgame_wide_window_handle = TIG_WINDOW_HANDLE_INVALID;
+
 // 0x64C510
 static TigRect intgame_pc_lens_dst_rect;
 
@@ -8336,9 +8340,43 @@ bool intgame_big_window_lock(TigWindowMessageFilterFunc func, tig_window_handle_
     return true;
 }
 
+// Local tweak: like intgame_big_window_lock, but with a window of the given
+// screen rect (the world/town map uses the whole area between the bars). The
+// window is created on top of the others and destroyed on unlock.
+bool intgame_big_window_lock_wide(TigWindowMessageFilterFunc func, TigRect* rect, tig_window_handle_t* window_handle_ptr)
+{
+    TigWindowData window_data;
+
+    if (intgame_big_window_locked) {
+        return false;
+    }
+
+    window_data.flags = TIG_WINDOW_MESSAGE_FILTER;
+    window_data.rect = *rect;
+    window_data.background_color = 0;
+    window_data.message_filter = func;
+    if (tig_window_create(&window_data, &intgame_wide_window_handle) != TIG_OK) {
+        intgame_wide_window_handle = TIG_WINDOW_HANDLE_INVALID;
+        return false;
+    }
+
+    intgame_big_window_locked = true;
+    sub_51E850(intgame_wide_window_handle);
+    *window_handle_ptr = intgame_wide_window_handle;
+
+    return true;
+}
+
 // 0x557330
 void intgame_big_window_unlock(void)
 {
+    if (intgame_wide_window_handle != TIG_WINDOW_HANDLE_INVALID) {
+        intgame_big_window_locked = false;
+        tig_window_destroy(intgame_wide_window_handle);
+        intgame_wide_window_handle = TIG_WINDOW_HANDLE_INVALID;
+        return;
+    }
+
     intgame_big_window_locked = false;
     tig_window_button_destroy(intgame_big_window_handle);
     tig_window_message_filter_set(intgame_big_window_handle, intgame_big_window_message_filter);
