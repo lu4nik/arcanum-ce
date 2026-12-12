@@ -958,8 +958,9 @@ void build_cmd_line(char* dst, size_t size, int argc, char** argv)
 
 // Local tweak: pan the map with two-finger trackpad swipes (or the wheel)
 // while the cursor is over the game world. Over interface windows the wheel
-// keeps its usual meaning (scrollbars). WheelScroll in HighRes/config.ini sets
-// pixels per wheel unit; 0 disables, negative inverts.
+// keeps its usual meaning (scrollbars). With the world/town map open the
+// swipe pans that map instead, wherever the cursor is. WheelScroll in
+// HighRes/config.ini sets pixels per wheel unit; 0 disables, negative inverts.
 /**
  * Local tweak: periodic autosave.
  *
@@ -1334,6 +1335,23 @@ static void handle_wheel_pan(void)
 
     int speed = highres_config_get()->wheel_scroll;
     if (speed == 0 || !tig_get_active()) {
+        return;
+    }
+
+    // With the world/town map open the swipe pans the map itself, through the
+    // same path as the gamepad stick (the map offset has the opposite sign of
+    // the iso pan, so the content still follows the fingers).
+    if (wmap_ui_is_created()) {
+        static float map_rest_x;
+        static float map_rest_y;
+
+        map_rest_x += dx * (float)speed;
+        map_rest_y += -dy * (float)speed;
+        int mx = (int)map_rest_x;
+        int my = (int)map_rest_y;
+        map_rest_x -= (float)mx;
+        map_rest_y -= (float)my;
+        wmap_ui_gamepad_scroll(mx, my);
         return;
     }
 
