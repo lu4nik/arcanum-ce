@@ -233,6 +233,9 @@ static void wmap_ui_handle_scroll(void);
 static void wmap_ui_scroll_with_kb(int direction);
 static void wmap_ui_scroll_internal(int direction, int scale);
 static void wmap_ui_scroll_pixels(int dx, int dy);
+static void wmap_ui_wide_layout_apply(void);
+static void wmap_ui_wide_layout_restore(void);
+static void wmap_ui_wide_draw_background(tig_art_id_t art_id);
 static void sub_563AC0(int x, int y, WmapCoords* coords);
 static void sub_563B10(int x, int y, WmapCoords* coords);
 static void sub_563C00(int x, int y, WmapCoords* coords);
@@ -358,6 +361,10 @@ static int wmap_ui_scroll_speed_x = 5;
 
 // 0x5C9B98
 static int wmap_ui_scroll_speed_y = 5;
+
+// Local tweak: how much the wide map window outgrows 800x400 (0 = original).
+static int wmap_ui_wide_dx;
+static int wmap_ui_wide_dy;
 
 // 0x64E030
 static tig_color_t dword_64E030;
@@ -1427,6 +1434,7 @@ void wmap_ui_close(void)
         ambient_lighting_enable();
         intgame_button_destroy(&wmap_ui_navigate_button_info);
         intgame_big_window_unlock();
+        wmap_ui_wide_layout_restore();
 
         wmap_ui_window = TIG_WINDOW_HANDLE_INVALID;
         for (index = 0; index < WMAP_NOTE_TYPE_COUNT; index++) {
@@ -1482,6 +1490,8 @@ bool wmap_ui_create(void)
         loc = obj_field_int64_get(player_get_local_pc_obj(), OBJ_F_LOCATION);
     }
 
+    wmap_ui_wide_layout_apply();
+
     if (!wmap_load_worldmap_info()) {
         if (wmap_ui_mode_info[WMAP_UI_MODE_WORLD].field_68[0] == '\0'
             && wmap_ui_townmap == TOWNMAP_NONE) {
@@ -1493,6 +1503,7 @@ bool wmap_ui_create(void)
             ui_message.type = UI_MSG_TYPE_FEEDBACK;
             ui_message.str = mes_file_entry.str;
             intgame_message_window_display_msg(&ui_message);
+            wmap_ui_wide_layout_restore();
             return false;
         }
 
@@ -1547,13 +1558,24 @@ bool wmap_ui_create(void)
     art_blit_info.src_rect = &src_rect;
     art_blit_info.dst_rect = &dst_rect;
 
-    if (!intgame_big_window_lock(wmap_ui_message_filter, &wmap_ui_window)) {
-        // FIXME: Message is misleading.
-        tig_debug_printf("wmap_ui_create: ERROR: tig_art_anim_data failed!\n");
-        exit(EXIT_SUCCESS); // FIXME: Should be EXIT_FAILURE.
-    }
+    if (wmap_ui_wide_dx != 0 || wmap_ui_wide_dy != 0) {
+        TigRect wide_rect = { 0, 41, wmap_ui_window_frame.width, wmap_ui_window_frame.height };
 
-    tig_window_blit_art(wmap_ui_window, &art_blit_info);
+        if (!intgame_big_window_lock_wide(wmap_ui_message_filter, &wide_rect, &wmap_ui_window)) {
+            tig_debug_printf("wmap_ui_create: ERROR: intgame_big_window_lock_wide failed!\n");
+            exit(EXIT_FAILURE);
+        }
+
+        wmap_ui_wide_draw_background(art_id);
+    } else {
+        if (!intgame_big_window_lock(wmap_ui_message_filter, &wmap_ui_window)) {
+            // FIXME: Message is misleading.
+            tig_debug_printf("wmap_ui_create: ERROR: tig_art_anim_data failed!\n");
+            exit(EXIT_SUCCESS); // FIXME: Should be EXIT_FAILURE.
+        }
+
+        tig_window_blit_art(wmap_ui_window, &art_blit_info);
+    }
 
     font_desc.flags = TIG_FONT_NO_ALPHA_BLEND | TIG_FONT_SHADOW;
     tig_art_interface_id_create(840, 0, 0, 0, &(font_desc.art_id));
@@ -1788,7 +1810,11 @@ bool wmap_ui_message_filter(TigMessage* msg)
 
     // Convert mouse position from screen coordinate system to centered 800x600
     // area.
-    if (msg->type == TIG_MESSAGE_MOUSE) {
+    // The wide map window sits at (0, 41) on screen, where the layout code
+    // expects it, so its coordinates need no conversion.
+    if (msg->type == TIG_MESSAGE_MOUSE
+        && wmap_ui_wide_dx == 0
+        && wmap_ui_wide_dy == 0) {
         TigRect rect = { 0, 0, 800, 600 };
         hrp_apply(&rect, GRAVITY_CENTER_HORIZONTAL | GRAVITY_CENTER_VERTICAL);
         msg->data.mouse.x -= rect.x;
@@ -4241,8 +4267,8 @@ void sub_565230(void)
         src_rect.width = art_frame_data.width;
         src_rect.height = art_frame_data.height;
 
-        dst_rect.y = 382 - wmap_ui_window_frame.y;
-        dst_rect.x = 294;
+        dst_rect.y = wmap_ui_nav_cvr_frame.y;
+        dst_rect.x = wmap_ui_nav_cvr_frame.x;
         dst_rect.width = art_frame_data.width;
         dst_rect.height = art_frame_data.height;
 
@@ -5005,4 +5031,237 @@ void sub_566D10(int type, WmapCoords* coords, TigRect* a3, TigRect* a4, WmapInfo
         art_blit_info.dst_rect = &dst_rect;
         tig_window_blit_art(wmap_ui_window, &art_blit_info);
     }
+}
+
+// Local tweak: on screens bigger than 800x600 the world/town map window takes
+// the whole area between the top and bottom bars. The left panel (lens, zoom
+// buttons) stays at the left edge, the right panel (compass, lat/long,
+// travel) moves to the right edge, the navigation cross stays at the bottom
+// center, and the map canvas grows to fill the rest. The layout code keeps its
+// original coordinates; only the rects below are shifted while the map is
+// open.
+
+typedef struct WmapUiWideSaved {
+    TigRect mode_rect[WMAP_UI_MODE_COUNT];
+    TigRect mode_field_14[WMAP_UI_MODE_COUNT];
+    TigRect canvas_frame;
+    TigRect window_frame;
+    TigRect compass_frame;
+    TigRect nav_center;
+    TigRect lat_long_frame[2];
+    TigRect pc_lens_frame;
+    TigRect nav_cvr_frame;
+    int zoom_button_xy[2][2];
+    int navigate_button_xy[2];
+    int travel_button_xy[2];
+} WmapUiWideSaved;
+
+static WmapUiWideSaved wmap_ui_wide_saved;
+
+static void wmap_ui_wide_recalc_centers(void)
+{
+    WmapInfo* world = &(wmap_ui_mode_info[WMAP_UI_MODE_WORLD]);
+    int idx;
+
+    for (idx = 0; idx < WMAP_UI_MODE_COUNT; idx++) {
+        WmapInfo* wmap_info = &(wmap_ui_mode_info[idx]);
+        int num_hor_tiles = idx == WMAP_UI_MODE_TOWN ? wmap_info->num_hor_tiles : world->num_hor_tiles;
+        int num_vert_tiles = idx == WMAP_UI_MODE_TOWN ? wmap_info->num_vert_tiles : world->num_vert_tiles;
+        int tile_width = idx == WMAP_UI_MODE_TOWN ? wmap_info->tile_width : world->tile_width;
+        int tile_height = idx == WMAP_UI_MODE_TOWN ? wmap_info->tile_height : world->tile_height;
+
+        if (wmap_info->rect.width > 0) {
+            wmap_info->field_24 = wmap_info->rect.width / 2;
+            wmap_info->field_28 = wmap_info->rect.height / 2;
+            wmap_info->field_2C = num_hor_tiles * tile_width - wmap_info->field_24;
+            wmap_info->field_30 = num_vert_tiles * tile_height - wmap_info->field_28;
+        }
+
+        // Town scroll limits come from the town tiles (the world ones are
+        // recomputed by wmap_ui_create).
+        if (idx == WMAP_UI_MODE_TOWN && wmap_info->num_hor_tiles > 0) {
+            wmap_info->field_60 = wmap_info->num_hor_tiles * wmap_info->tile_width - wmap_info->rect.width;
+            wmap_info->field_64 = wmap_info->num_vert_tiles * wmap_info->tile_height - wmap_info->rect.height;
+        }
+    }
+}
+
+static void wmap_ui_wide_shift(TigRect* rect, int dx, int dy)
+{
+    rect->x += dx;
+    rect->y += dy;
+}
+
+void wmap_ui_wide_layout_apply(void)
+{
+    WmapUiWideSaved* saved = &wmap_ui_wide_saved;
+    int dx;
+    int dy;
+    int idx;
+
+    if (wmap_ui_wide_dx != 0 || wmap_ui_wide_dy != 0) {
+        return;
+    }
+
+    dx = hrp_iso_window_width_get() - 800;
+    dy = hrp_iso_window_height_get() - 600;
+    if (dx < 0) {
+        dx = 0;
+    }
+    if (dy < 0) {
+        dy = 0;
+    }
+    if (dx == 0 && dy == 0) {
+        return;
+    }
+
+    for (idx = 0; idx < WMAP_UI_MODE_COUNT; idx++) {
+        saved->mode_rect[idx] = wmap_ui_mode_info[idx].rect;
+        saved->mode_field_14[idx] = wmap_ui_mode_info[idx].field_14;
+    }
+    saved->canvas_frame = wmap_ui_canvas_frame;
+    saved->window_frame = wmap_ui_window_frame;
+    saved->compass_frame = stru_5C9A78;
+    saved->nav_center = stru_5C9A88;
+    saved->lat_long_frame[0] = wmap_ui_lat_long_frame[0];
+    saved->lat_long_frame[1] = wmap_ui_lat_long_frame[1];
+    saved->pc_lens_frame = wmap_ui_pc_lens_frame;
+    saved->nav_cvr_frame = wmap_ui_nav_cvr_frame;
+    for (idx = 0; idx < 2; idx++) {
+        saved->zoom_button_xy[idx][0] = wmap_ui_zoom_button_info[idx].x;
+        saved->zoom_button_xy[idx][1] = wmap_ui_zoom_button_info[idx].y;
+    }
+    saved->navigate_button_xy[0] = wmap_ui_navigate_button_info.x;
+    saved->navigate_button_xy[1] = wmap_ui_navigate_button_info.y;
+    saved->travel_button_xy[0] = wmap_ui_travel_button_info.x;
+    saved->travel_button_xy[1] = wmap_ui_travel_button_info.y;
+
+    wmap_ui_wide_dx = dx;
+    wmap_ui_wide_dy = dy;
+
+    wmap_ui_window_frame.width += dx;
+    wmap_ui_window_frame.height += dy;
+
+    // The canvas grows; the square continent view stays square, centered.
+    for (idx = 0; idx < WMAP_UI_MODE_COUNT; idx++) {
+        if (idx == WMAP_UI_MODE_CONTINENT) {
+            wmap_ui_wide_shift(&(wmap_ui_mode_info[idx].rect), dx / 2, dy / 2);
+            wmap_ui_wide_shift(&(wmap_ui_mode_info[idx].field_14), dx / 2, dy / 2);
+        } else {
+            wmap_ui_mode_info[idx].rect.width += dx;
+            wmap_ui_mode_info[idx].rect.height += dy;
+            wmap_ui_mode_info[idx].field_14.width += dx;
+            wmap_ui_mode_info[idx].field_14.height += dy;
+        }
+    }
+    wmap_ui_canvas_frame.width += dx;
+    wmap_ui_canvas_frame.height += dy;
+
+    // Left panel: vertically centered.
+    wmap_ui_wide_shift(&wmap_ui_pc_lens_frame, 0, dy / 2);
+    for (idx = 0; idx < 2; idx++) {
+        wmap_ui_zoom_button_info[idx].y += dy / 2;
+    }
+
+    // Right panel: at the right edge, vertically centered.
+    wmap_ui_wide_shift(&stru_5C9A78, dx, dy / 2);
+    wmap_ui_wide_shift(&(wmap_ui_lat_long_frame[0]), dx, dy / 2);
+    wmap_ui_wide_shift(&(wmap_ui_lat_long_frame[1]), dx, dy / 2);
+    wmap_ui_travel_button_info.x += dx;
+    wmap_ui_travel_button_info.y += dy / 2;
+
+    // Navigation cross: bottom center.
+    wmap_ui_wide_shift(&stru_5C9A88, dx / 2, dy);
+    wmap_ui_wide_shift(&wmap_ui_nav_cvr_frame, dx / 2, dy);
+    wmap_ui_navigate_button_info.x += dx / 2;
+    wmap_ui_navigate_button_info.y += dy;
+
+    wmap_ui_wide_recalc_centers();
+}
+
+void wmap_ui_wide_layout_restore(void)
+{
+    WmapUiWideSaved* saved = &wmap_ui_wide_saved;
+    int idx;
+
+    if (wmap_ui_wide_dx == 0 && wmap_ui_wide_dy == 0) {
+        return;
+    }
+
+    for (idx = 0; idx < WMAP_UI_MODE_COUNT; idx++) {
+        wmap_ui_mode_info[idx].rect = saved->mode_rect[idx];
+        wmap_ui_mode_info[idx].field_14 = saved->mode_field_14[idx];
+    }
+    wmap_ui_canvas_frame = saved->canvas_frame;
+    wmap_ui_window_frame = saved->window_frame;
+    stru_5C9A78 = saved->compass_frame;
+    stru_5C9A88 = saved->nav_center;
+    wmap_ui_lat_long_frame[0] = saved->lat_long_frame[0];
+    wmap_ui_lat_long_frame[1] = saved->lat_long_frame[1];
+    wmap_ui_pc_lens_frame = saved->pc_lens_frame;
+    wmap_ui_nav_cvr_frame = saved->nav_cvr_frame;
+    for (idx = 0; idx < 2; idx++) {
+        wmap_ui_zoom_button_info[idx].x = saved->zoom_button_xy[idx][0];
+        wmap_ui_zoom_button_info[idx].y = saved->zoom_button_xy[idx][1];
+    }
+    wmap_ui_navigate_button_info.x = saved->navigate_button_xy[0];
+    wmap_ui_navigate_button_info.y = saved->navigate_button_xy[1];
+    wmap_ui_travel_button_info.x = saved->travel_button_xy[0];
+    wmap_ui_travel_button_info.y = saved->travel_button_xy[1];
+
+    wmap_ui_wide_dx = 0;
+    wmap_ui_wide_dy = 0;
+
+    wmap_ui_wide_recalc_centers();
+}
+
+static void wmap_ui_wide_blit(tig_art_id_t art_id, int sx, int sy, int sw, int sh, int x, int y, int w, int h)
+{
+    TigArtBlitInfo art_blit_info;
+    TigRect src_rect = { sx, sy, sw, sh };
+    TigRect dst_rect = { x, y, w, h };
+
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+
+    art_blit_info.flags = 0;
+    art_blit_info.art_id = art_id;
+    art_blit_info.src_rect = &src_rect;
+    art_blit_info.dst_rect = &dst_rect;
+    tig_window_blit_art(wmap_ui_window, &art_blit_info);
+}
+
+// The original background is 800x400: a 150 px left panel, the 501x365
+// canvas at (150, 11) and a 149 px right panel. Its pieces are placed at
+// their new spots; the gaps are filled with stretched plain wood.
+void wmap_ui_wide_draw_background(tig_art_id_t art_id)
+{
+    int dx = wmap_ui_wide_dx;
+    int dy = wmap_ui_wide_dy;
+    int width = wmap_ui_window_frame.width;
+    int height = wmap_ui_window_frame.height;
+    int side_y = dy / 2;
+    int canvas_right = 651 + dx;
+    int bottom_y = 376 + dy;
+
+    tig_window_fill(wmap_ui_window, NULL, tig_color_make(0, 0, 0));
+
+    // Wood above and below the side panels (stretched from the top rows).
+    wmap_ui_wide_blit(art_id, 0, 0, 150, 11, 0, 0, 150, side_y);
+    wmap_ui_wide_blit(art_id, 0, 0, 150, 11, 0, side_y + 400, 150, height - side_y - 400);
+    wmap_ui_wide_blit(art_id, 651, 0, 149, 11, canvas_right, 0, 149, side_y);
+    wmap_ui_wide_blit(art_id, 651, 0, 149, 11, canvas_right, side_y + 400, 149, height - side_y - 400);
+
+    // Side panels.
+    wmap_ui_wide_blit(art_id, 0, 0, 150, 400, 0, side_y, 150, 400);
+    wmap_ui_wide_blit(art_id, 651, 0, 149, 400, canvas_right, side_y, 149, 400);
+
+    // Wood above the canvas.
+    wmap_ui_wide_blit(art_id, 150, 0, 501, 11, 150, 0, width - 300 + 1, 11);
+
+    // Below the canvas: the original strip in the middle, wood to its sides.
+    wmap_ui_wide_blit(art_id, 160, 376, 100, 24, 150, bottom_y, dx / 2, 24);
+    wmap_ui_wide_blit(art_id, 150, 376, 501, 24, 150 + dx / 2, bottom_y, 501, 24);
+    wmap_ui_wide_blit(art_id, 540, 376, 100, 24, 651 + dx / 2, bottom_y, dx - dx / 2, 24);
 }
