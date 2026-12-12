@@ -5232,6 +5232,18 @@ static void wmap_ui_wide_blit(tig_art_id_t art_id, int sx, int sy, int sw, int s
     tig_window_blit_art(wmap_ui_window, &art_blit_info);
 }
 
+// Fills a column of the given height with copies of an art band.
+static void wmap_ui_wide_tile(tig_art_id_t art_id, int sx, int sy, int sw, int sh, int x, int y, int h)
+{
+    int done;
+
+    for (done = 0; done < h; done += sh) {
+        int part = h - done < sh ? h - done : sh;
+
+        wmap_ui_wide_blit(art_id, sx, sy, sw, part, x, y + done, sw, part);
+    }
+}
+
 // The original background is 800x400: a 150 px left panel, the 501x365
 // canvas at (150, 11) and a 149 px right panel. Its pieces are placed at
 // their new spots; the gaps are filled with stretched plain wood.
@@ -5247,11 +5259,17 @@ void wmap_ui_wide_draw_background(tig_art_id_t art_id)
 
     tig_window_fill(wmap_ui_window, NULL, tig_color_make(0, 0, 0));
 
-    // Wood above and below the side panels (stretched from the top rows).
-    wmap_ui_wide_blit(art_id, 0, 0, 150, 11, 0, 0, 150, side_y);
-    wmap_ui_wide_blit(art_id, 0, 0, 150, 11, 0, side_y + 400, 150, height - side_y - 400);
-    wmap_ui_wide_blit(art_id, 651, 0, 149, 11, canvas_right, 0, 149, side_y);
-    wmap_ui_wide_blit(art_id, 651, 0, 149, 11, canvas_right, side_y + 400, 149, height - side_y - 400);
+    // Wood above and below the side panels, tiled 1:1 from plain stretches
+    // of the panels themselves (stretching blurs the grain into blocks): the
+    // left panel below its map buttons. The right side gets the same wood
+    // (its own panel has the compass drawn in) next to a strip of the canvas
+    // border taken beside the compass.
+    wmap_ui_wide_tile(art_id, 0, 328, 150, 44, 0, 0, side_y);
+    wmap_ui_wide_tile(art_id, 0, 328, 150, 44, 0, side_y + 400, height - side_y - 400);
+    wmap_ui_wide_tile(art_id, 651, 200, 6, 100, canvas_right, 0, side_y);
+    wmap_ui_wide_tile(art_id, 651, 200, 6, 100, canvas_right, side_y + 400, height - side_y - 400);
+    wmap_ui_wide_tile(art_id, 0, 328, 143, 44, canvas_right + 6, 0, side_y);
+    wmap_ui_wide_tile(art_id, 0, 328, 143, 44, canvas_right + 6, side_y + 400, height - side_y - 400);
 
     // Side panels.
     wmap_ui_wide_blit(art_id, 0, 0, 150, 400, 0, side_y, 150, 400);
