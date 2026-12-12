@@ -1558,11 +1558,15 @@ typedef struct MapJailedNpc {
 // wandering and keep his night standpoint inside the cell. Applied on every
 // map load, after Rules\map.patch, so old saves get it too. A prisoner who
 // has already walked out goes back to his cell.
+//
+// The ids are in CE's G_ string form (objid_id_from_str), whose first three
+// groups are byte-swapped against the .mob file names (Windows GUID form):
+// g_fa355d0c_8308_4efb_... on disk is G_0c5d35fa_0883_fb4e_... here.
 static const MapJailedNpc map_jailed_npcs[] = {
     // Jerrold Aymes (dlg 2901); his night standpoint is already in the cell.
-    { "G_fa355d0c_8308_4efb_b8c0_eed651cd4b5c", 32319, 62517, 32316, 62515 },
+    { "G_0c5d35fa_0883_fb4e_b8c0_eed651cd4b5c", 32319, 62517, 32316, 62515 },
     // Guido Lightouch (dlg 2902); night standpoint 32329,62514 is the wall.
-    { "G_5c29ea18_45b5_425d_b36c_f4f251f69536", 32327, 62517, 32329, 62515 },
+    { "G_18ea295c_b545_5d42_b36c_f4f251f69536", 32327, 62517, 32329, 62515 },
 };
 
 static void map_fix_jailed_npcs(void)
