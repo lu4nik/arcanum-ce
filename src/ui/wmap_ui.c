@@ -1996,7 +1996,10 @@ bool wmap_ui_message_filter(TigMessage* msg)
                 break;
             }
 
-            if (intgame_pc_lens_check_pt_unscale(msg->data.mouse.x, msg->data.mouse.y)) {
+            // The wide layout gets screen coordinates already (see above).
+            if (wmap_ui_wide_dx != 0 || wmap_ui_wide_dy != 0
+                    ? intgame_pc_lens_check_pt(msg->data.mouse.x, msg->data.mouse.y)
+                    : intgame_pc_lens_check_pt_unscale(msg->data.mouse.x, msg->data.mouse.y)) {
                 wmap_ui_close();
                 return true;
             }
@@ -5282,4 +5285,10 @@ void wmap_ui_wide_draw_background(tig_art_id_t art_id)
     wmap_ui_wide_blit(art_id, 160, 376, 100, 24, 150, bottom_y, dx / 2, 24);
     wmap_ui_wide_blit(art_id, 150, 376, 501, 24, 150 + dx / 2, bottom_y, 501, 24);
     wmap_ui_wide_blit(art_id, 540, 376, 100, 24, 651 + dx / 2, bottom_y, dx - dx / 2, 24);
+
+    // The gold lines along the canvas sides only run along the original
+    // canvas height in the panels, so they break where the panels meet the
+    // wood above and below. Redraw both lines over the full height.
+    wmap_ui_wide_tile(art_id, 147, 328, 3, 44, 147, 0, height);
+    wmap_ui_wide_tile(art_id, 651, 200, 3, 100, canvas_right, 0, height);
 }
