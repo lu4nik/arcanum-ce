@@ -23,17 +23,22 @@ void highres_config_load(void)
     highres_config_reset();
 
     stream = fopen("HighRes/config.ini", "rt");
-    if (stream == NULL) {
-        return;
+    if (stream != NULL) {
+        highres_config.loaded = true;
+
+        while (fgets(line, sizeof(line), stream) != NULL) {
+            highres_config_parse_line(line);
+        }
+
+        fclose(stream);
     }
 
-    highres_config.loaded = true;
-
-    while (fgets(line, sizeof(line), stream) != NULL) {
-        highres_config_parse_line(line);
+    // Local test hook: ARCANUM_FAST_START skips the logos and the intro
+    // movie without touching the player's HighRes/config.ini.
+    if (SDL_getenv("ARCANUM_FAST_START") != NULL) {
+        highres_config.logos = false;
+        highres_config.intro = false;
     }
-
-    fclose(stream);
 }
 
 const HighResConfig* highres_config_get(void)
