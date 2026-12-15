@@ -3740,6 +3740,10 @@ void object_list_all_followers(int64_t obj, ObjectList* objects)
 
             *parent_ptr = new_node;
             parent_ptr = &((*parent_ptr)->next);
+
+            // CE: Advance, or a follower with followers of its own hangs the
+            // game here while allocating nodes forever.
+            tmp_node = tmp_node->next;
         }
 
         object_list_destroy(&tmp_list);
