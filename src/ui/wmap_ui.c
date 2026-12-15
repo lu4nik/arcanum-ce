@@ -4387,7 +4387,9 @@ void wmap_world_refresh_rect(TigRect* rect)
 
     v2 = &(wmap_info->tiles[min_y * wmap_info->num_hor_tiles + min_x]);
 
-    max_x = tmp_rect.width / v2->rect.width + min_x + 1;
+    // CE: +2 like max_y: an unaligned offset needs one more tile column, or
+    // a black strip shows at the right edge of the (wide) canvas.
+    max_x = tmp_rect.width / v2->rect.width + min_x + 2;
     if (max_x > wmap_info->num_hor_tiles) {
         max_x = wmap_info->num_hor_tiles;
     }
@@ -5288,7 +5290,13 @@ void wmap_ui_wide_draw_background(tig_art_id_t art_id)
 
     // The gold lines along the canvas sides only run along the original
     // canvas height in the panels, so they break where the panels meet the
-    // wood above and below. Redraw both lines over the full height.
-    wmap_ui_wide_tile(art_id, 147, 328, 3, 44, 147, 0, height);
-    wmap_ui_wide_tile(art_id, 651, 200, 3, 100, canvas_right, 0, height);
+    // wood above and below. Redraw both lines from the top border line
+    // (row 10) to the bottom one, and plain wood beyond them, so the frame
+    // closes into a rectangle.
+    wmap_ui_wide_tile(art_id, 147, 328, 3, 44, 147, 10, bottom_y + 2 - 10);
+    wmap_ui_wide_tile(art_id, 651, 200, 3, 100, canvas_right, 10, bottom_y + 2 - 10);
+    wmap_ui_wide_tile(art_id, 100, 328, 3, 44, 147, 0, 10);
+    wmap_ui_wide_tile(art_id, 100, 328, 3, 44, canvas_right, 0, 10);
+    wmap_ui_wide_tile(art_id, 100, 328, 3, 44, 147, bottom_y + 2, height - bottom_y - 2);
+    wmap_ui_wide_tile(art_id, 100, 328, 3, 44, canvas_right, bottom_y + 2, height - bottom_y - 2);
 }
