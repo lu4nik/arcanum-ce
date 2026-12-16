@@ -603,6 +603,7 @@ bool wmap_rnd_save(TigFile* stream)
                     entry = &(table->entries[entry_idx]);
                     save_info[save_info_idx].trigger_cnt = entry->trigger_cnt;
                     save_info[save_info_idx].message_num = entry->message_num;
+                    save_info_idx++;
                 }
             }
         }
