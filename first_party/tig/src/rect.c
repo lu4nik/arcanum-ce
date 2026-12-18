@@ -654,6 +654,11 @@ int tig_line_intersection(const TigRect* rect, TigLine* line)
     unsigned int flags2;
     unsigned int flags;
 
+    // FIX: An empty rect has no pixels to draw into.
+    if (rect->width <= 0 || rect->height <= 0) {
+        return TIG_ERR_NO_INTERSECTION;
+    }
+
     x1 = (float)line->x1;
     y1 = (float)line->y1;
     x2 = (float)line->x2;
@@ -664,8 +669,10 @@ int tig_line_intersection(const TigRect* rect, TigLine* line)
 
     temp_line.x1 = rect->x;
     temp_line.y1 = rect->y;
-    temp_line.x2 = rect->x + rect->width;
-    temp_line.y2 = rect->y + rect->height;
+    // FIX: The last pixel is at width - 1; clipping to `x + width` let the
+    // line write one pixel past the buffer.
+    temp_line.x2 = rect->x + rect->width - 1;
+    temp_line.y2 = rect->y + rect->height - 1;
 
     sub_52DC90(x1, y1, &temp_line, &flags1);
     sub_52DC90(x2, y2, &temp_line, &flags2);
@@ -676,7 +683,9 @@ int tig_line_intersection(const TigRect* rect, TigLine* line)
             break;
         }
 
-        if (flags1 != 0 && flags2 != 0) {
+        // FIX: Reject only when both ends are off the same side; a line with
+        // both ends outside on different sides can still cross the rect.
+        if ((flags1 & flags2) != 0) {
             break;
         }
 

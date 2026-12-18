@@ -467,10 +467,11 @@ static void effect_parse(int num, char* text)
             }
         } else if (tok[0] == '*') {
             effect_info->operators[effect_info->count] = EFFECT_OPERATOR_MULTIPLY;
-            effect_info->params[effect_info->count] = atoi(tok);
+            // The original skips the operator (0x4E9E6D): atoi("*2") is 0.
+            effect_info->params[effect_info->count] = atoi(tok + 1);
         } else if (tok[0] == '/') {
             effect_info->operators[effect_info->count] = EFFECT_OPERATOR_DIVIDE;
-            effect_info->params[effect_info->count] = atoi(tok);
+            effect_info->params[effect_info->count] = atoi(tok + 1);
         } else {
             tig_debug_printf("Effect: ERROR: Invalid symbol: %s.\n", tok);
         }
@@ -827,7 +828,8 @@ int effect_adjust_func(int64_t obj, int id, int value, Effect* tbl, bool ignore_
     }
 
     // 3. Divide.
-    if (divs != 1) {
+    // FIX: Never divide by zero ("/0" or a malformed effect line).
+    if (divs != 1 && divs != 0) {
         value /= divs;
     }
 

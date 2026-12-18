@@ -996,6 +996,12 @@ void critter_disband_internal(int64_t obj)
             }
         }
 
+        // FIX: Only shrink the array if `obj` is in it. When the leader's
+        // list was out of sync, this used to drop the last follower instead.
+        if (idx == cnt) {
+            cnt = 0;
+        }
+
         // If we're not at the end of the array, move subsequent items up.
         if (idx < cnt - 1) {
             while (idx < cnt - 1) {
@@ -1006,7 +1012,9 @@ void critter_disband_internal(int64_t obj)
         }
 
         // Shrink the array.
-        obj_arrayfield_length_set(leader_obj, OBJ_F_CRITTER_FOLLOWER_IDX, cnt - 1);
+        if (cnt > 0) {
+            obj_arrayfield_length_set(leader_obj, OBJ_F_CRITTER_FOLLOWER_IDX, cnt - 1);
+        }
     }
 
     critter_leader_set(obj, OBJ_HANDLE_NULL);

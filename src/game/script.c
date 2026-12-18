@@ -283,6 +283,7 @@ bool script_execute(ScriptInvocation* invocation)
     int saved_script_num;
     ScriptState state;
     ScriptFile* script_file;
+    int locked_script_num;
     int iter;
     int line;
     int next;
@@ -344,7 +345,11 @@ bool script_execute(ScriptInvocation* invocation)
     memset(state.lc_vars, 0, sizeof(state.lc_vars));
     memset(state.lc_objs, 0, sizeof(state.lc_objs));
 
-    script_file = script_lock(invocation->script->num);
+    // FIX: Unlock the entry that was locked. An auto-removing script zeroes
+    // `invocation->script->num` below, so unlocking by it left the real
+    // cache entry locked forever and drove an empty slot's count negative.
+    locked_script_num = invocation->script->num;
+    script_file = script_lock(locked_script_num);
     if (script_file != NULL) {
         line = invocation->line;
 
@@ -380,7 +385,7 @@ bool script_execute(ScriptInvocation* invocation)
             }
         }
 
-        script_unlock(invocation->script->num);
+        script_unlock(locked_script_num);
     } else {
         run_default = true;
     }
