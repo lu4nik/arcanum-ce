@@ -39,6 +39,12 @@ uint code_at(ivec2 q) {
     return texelFetch(u_gbuf, q, 0).r & 0xFFFFFFu;
 }
 uint cls_of(uint c) { return (c >> 16) & 15u; }
+// Shows through a roof faded away (top bit, set by the CPU; not on characters).
+bool roofed_at(ivec2 q) {
+    if (q.x < 0 || q.y < 0 || q.x >= u_rect.z || q.y >= u_rect.w) return false;
+    uint r = texelFetch(u_gbuf, q, 0).r;
+    return r != NONE && (r >> 31) != 0u && ((r >> 16) & 15u) != 2u;
+}
 
 vec3 world_at(ivec2 q) {
     vec4 g = texelFetch(u_geo, q, 0);
@@ -50,29 +56,87 @@ ivec2 project(vec3 w) { return ivec2(floor(vec2(w.x, w.y * 0.5 - w.z) + 0.5)); }
 // Class of the pixel being lit; walls don't shade themselves through their
 // neighbouring pieces.
 uint g_rcls;
+// Shadow strength of an occluder: small objects (grass, little bushes)
+// cast fainter shadows, set per sprite by the CPU from its height.
+float occluder_weight(uint c, uint cls) {
+    if (cls != 1u) return 1.0;
+    uint w = (c >> 22) & 3u;
+    return w == 0u ? 1.0 : (w == 1u ? 0.8 : (w == 2u ? 0.5 : 0.25));
+}
+// Leaves and grass (green or yellow-green, not grey rock or brown wood) let
+// some light through: they shade less than solid things.
+float leaf_of(vec3 c) {
+    return smoothstep(0.12, 0.3, (c.g - c.b) / max(c.g, 0.03)) * smoothstep(0.78, 0.9, c.g / max(c.r, 0.01));
+}
+// Around the spot too: the dark strokes inside a tuft belong to it.
+float leaf_at(ivec2 q) {
+    ivec2 p = q + u_rect.xy;
+    return max(leaf_of(texelFetch(u_color, p, 0).rgb),
+        max(leaf_of(texelFetch(u_color, p + ivec2(2, 1), 0).rgb), leaf_of(texelFetch(u_color, p - ivec2(2, 1), 0).rgb)));
+}
 float trace(vec3 from, vec3 to, uint self_code, int steps, float j) {
     float occ = 0.0;
     bool raised = from.z > 0.5;
+    // A wall is a thin plane: a ray can step over it between two samples.
+    // Seeing the same wall in front of one sample and behind the next is a
+    // hit too.
+    float prev_d = 0.0;
+    uint prev_wall = NONE;
+    // Exact test where the ray reaches roof height: if a roof (drawn or
+    // faded) covers that spot, the house is in the way. This follows the
+    // roof's outline instead of the coarse steps below.
+    vec3 dv = to - from;
+    if (g_rcls != 3u && from.z < ROOF_H - 8.0 && dv.z > 0.0) {
+        float tr = (ROOF_H - 6.0 - from.z) / dv.z;
+        if (tr > 0.0 && tr < 1.0) {
+            vec3 sr = from + dv * tr;
+            ivec2 rp = project(vec3(sr.xy, ROOF_H));
+            uint rc = code_at(rp);
+            if (rc != NONE && (cls_of(rc) == 4u || roofed_at(rp))) return 0.0;
+        }
+    }
     for (int i = 1; i < steps; i++) {
         float t = (float(i) + j - 0.5) / float(steps);
         vec3 s = mix(from, to, t);
         ivec2 sp = project(s);
         uint c = code_at(sp);
-        if (c == NONE || c == self_code) continue;
+        if (c == NONE || c == self_code) { prev_wall = NONE; continue; }
         uint cls = cls_of(c);
-        if (cls == 0u || cls == 4u || cls == 15u) continue;
+        // Under a roof (drawn, or faded away with the player inside): inside
+        // the building, if the roof also covers the ground point below.
+        if ((cls == 4u || roofed_at(sp)) && s.z < ROOF_H - 4.0 && g_rcls != 3u) {
+            ivec2 rp = project(vec3(s.xy, ROOF_H));
+            uint rc = code_at(rp);
+            if (rc != NONE && (cls_of(rc) == 4u || roofed_at(rp))) { occ = 1.0; break; }
+        }
+        if (cls == 4u) { prev_wall = NONE; continue; }
+        if (cls == 0u || cls == 15u) { prev_wall = NONE; continue; }
         vec3 o = world_at(sp);
-        cls = cls_of(c);
-        if (g_rcls == 3u && cls == 3u && length(o.xy - from.xy) < 90.0) continue;
-        if (raised && abs(o.y - from.y) < (cls == 1u ? 46.0 : 16.0)) continue;
-        float dy = abs(o.y - s.y);
+        if (g_rcls == 3u && cls == 3u && length(o.xy - from.xy) < 90.0) { prev_wall = NONE; continue; }
+        if (raised && abs(o.y - from.y) < (cls == 1u ? 46.0 : 16.0)) { prev_wall = NONE; continue; }
+        float d = o.y - s.y;
+        float dy = abs(d);
         float th = cls == 3u ? THICK * 1.6 : THICK;
-        occ = max(occ, 1.0 - smoothstep(th * 0.4, th, dy));
+        float hit = 1.0 - smoothstep(th * 0.4, th, dy);
+        if (cls == 3u) {
+            uint wc = c & 0xFFFFu;
+            // Same facade: wall pieces next to each other have close anchors.
+            int da = int((wc - prev_wall) & 0xFFFFu);
+            bool same = prev_wall != NONE && min(da, 65536 - da) < 40;
+            if (same && (d > 0.0) != (prev_d > 0.0) && abs(d - prev_d) < 120.0) hit = 1.0;
+            prev_wall = wc;
+            prev_d = d;
+        } else {
+            prev_wall = NONE;
+        }
+        if (cls == 1u) hit *= 1.0 - 0.6 * leaf_at(sp);
+        occ = max(occ, hit * occluder_weight(c, cls));
         if (occ >= 1.0) break;
     }
     return 1.0 - occ;
 }
 
+bool g_contact = false;
 float solid_at(vec3 s, uint self_code) {
     ivec2 sp = project(s);
     uint c = code_at(sp);
@@ -81,7 +145,11 @@ float solid_at(vec3 s, uint self_code) {
     if (cls == 0u || cls == 4u || cls == 15u) return 0.0;
     if (g_rcls == 3u && cls == 3u) return 0.0;
     vec3 o = world_at(sp);
-    return 1.0 - smoothstep(THICK * 0.6, THICK * 1.4, abs(o.y - s.y));
+    // Natural rock (caves) has rubble at its foot: no dark seam there.
+    float k = (cls == 3u && ((c >> 22) & 1u) != 0u) ? (g_contact ? 0.0 : 0.4) : 1.0;
+    // Grass tufts and small plants hardly darken the ground around them.
+    if (cls == 1u) { float ow = occluder_weight(c, cls); k *= ow * ow * (1.0 - 0.7 * leaf_at(sp)); }
+    return k * (1.0 - smoothstep(THICK * 0.6, THICK * 1.4, abs(o.y - s.y)));
 }
 float ambient_occlusion(vec3 w, uint self_code, float j) {
     float occ = 0.0;
@@ -98,12 +166,14 @@ float ambient_occlusion(vec3 w, uint self_code, float j) {
 // things meet the ground (the wide AO above is too soft to ground them).
 float contact_occlusion(vec3 w, uint self_code, float j) {
     float occ = 0.0;
+    g_contact = true;
     for (int k = 0; k < 8; k++) {
         float a = (float(k) + j) * 0.785398;
         vec2 d = vec2(cos(a), sin(a));
         occ += solid_at(w + vec3(d * 4.0, 2.0), self_code);
         occ += 0.7 * solid_at(w + vec3(d * 9.0, 3.0), self_code);
     }
+    g_contact = false;
     return clamp(occ / 9.0, 0.0, 1.0);
 }
 
@@ -133,10 +203,14 @@ void main() {
     ivec2 q = p - u_rect.xy;
     uint code = code_at(q);
     if (code == NONE || (u_skip & 8) != 0) { frag = vec4(src, 1.0); return; }
+    // Debug (ARCANUM_LIT25D_SKIP bit 32): show what a faded roof marked.
+    if ((u_skip & 32) != 0 && roofed_at(q)) { frag = vec4(mix(src, vec3(1.0, 0.0, 0.0), 0.5), 1.0); return; }
     // Text and dialog boxes the game draws into the world layer.
     if (cls_of(code) == 15u) { frag = vec4(src, 1.0); return; }
     uint cls = cls_of(code);
     g_rcls = cls;
+    // Grass and leaves keep their own colour: no self-shading on them.
+    float leaf = cls == 1u ? leaf_of(src) : 0.0;
     bool indoor = ((code >> 20) & 1u) != 0u;
     vec3 w = world_at(q);
     float jn = ign(gl_FragCoord.xy);
@@ -287,10 +361,11 @@ void main() {
         float sh = 0.0;
         for (int k = 0; k < 3; k++) {
             float ang = (float(k) + jn) * 2.0943951;
-            vec3 dir = normalize(sd + (t1 * cos(ang) + t2 * sin(ang)) * 0.07);
+            vec3 dir = normalize(sd + (t1 * cos(ang) + t2 * sin(ang)) * 0.035);
             sh += trace(w, w + dir * u_sundir.w, code, 18, fract(jn + float(k) * 0.333));
         }
         sh *= 0.3333;
+        sh = mix(sh, 1.0, 0.6 * leaf);
         float facing = cls == 0u ? 1.0 : 0.8 + 0.4 * max(dot(n, sd), 0.0);
         // Characters get real modelling from the sun: lit side, shaded side.
         // Characters get real modelling: the sun as a key (often from behind,
@@ -299,11 +374,12 @@ void main() {
             vec3 fill = normalize(vec3(-sd.x, 1.0, 0.9));
             facing = 0.55 + 0.5 * max(dot(n, sd), 0.0) + 0.38 * max(dot(n, fill), 0.0);
         }
+        facing = mix(facing, 1.0, leaf);
         outc *= mix(1.0, facing * mix(0.6, 1.0, sh), u_sun);
     }
 
     float ao = (cls == 4u || (u_skip & 4) != 0) ? 0.0 : ambient_occlusion(w, code, jn);
-    outc *= 1.0 - 0.38 * ao;
+    outc *= 1.0 - 0.38 * ao * (1.0 - 0.7 * leaf);
     // Grounding (ARCANUM_LIT25D_SKIP bit 16 turns it off): contact shadow on
     // the ground at the foot of walls and things, and walls and things get
     // darker towards their foot.
@@ -312,9 +388,9 @@ void main() {
             float co = contact_occlusion(w, code, jn);
             outc *= 1.0 - 0.45 * co;
             ao = max(ao, co);
-        } else if (cls == 1u || cls == 3u) {
+        } else if (cls == 1u || (cls == 3u && ((code >> 22) & 1u) == 0u)) {
             float foot = 1.0 - smoothstep(0.0, cls == 3u ? 34.0 : 12.0, max(w.z, 0.0));
-            outc *= 1.0 - (cls == 3u ? 0.28 : 0.22) * foot * foot;
+            outc *= 1.0 - (cls == 3u ? 0.28 : 0.22) * foot * foot * (1.0 - leaf);
         }
     }
     if (!indoor) outc *= u_grade.xyz;

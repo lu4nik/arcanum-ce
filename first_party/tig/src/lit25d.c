@@ -403,7 +403,10 @@ static void lit_wall_base(uint32_t* dst, const uint32_t* src, int pitch_px, int 
         for (int x = 0; x < w; x++) {
             uint32_t p = s[x];
             if (((p >> 16) & 15u) == 3u) {
-                p = (p & 0xFFFFFFu) | ((uint32_t)(o[x] == 255 ? 0 : o[x]) << 24);
+                // Top byte of wall pixels: bit 7 = under a faded roof (kept),
+                // bits 0-6 = how far down the floor is, in steps of 2 px.
+                uint32_t dn = o[x] == 255 ? 0u : ((uint32_t)o[x] + 1u) / 2u;
+                p = (p & 0x80FFFFFFu) | (dn << 24);
             }
             d[x] = p;
         }

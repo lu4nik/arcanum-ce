@@ -35,6 +35,7 @@
 #include "game/proto.h"
 #include "game/reaction.h"
 #include "game/resistance.h"
+#include "game/a_name.h"
 #include "game/roof.h"
 #include "game/scroll.h"
 #include "game/sector.h"
@@ -938,11 +939,22 @@ void object_draw(GameDrawInfo* draw_info)
                                                                         : (obj_type == OBJ_TYPE_PC || obj_type == OBJ_TYPE_NPC)
                                                                         ? TIG_LIT25D_CLASS_CRITTER
                                                                         : TIG_LIT25D_CLASS_OBJECT;
+                                                                    if (obj_type == OBJ_TYPE_WALL) {
+                                                                        if (a_name_wall_is_natural(art_blit_info.art_id)) {
+                                                                            object_lit_cls |= TIG_LIT25D_NATURAL_WALL;
+                                                                        }
+                                                                    } else if (object_lit_cls == TIG_LIT25D_CLASS_OBJECT) {
+                                                                        // Grass tufts and small bushes cast faint shadows.
+                                                                        int h = eye_candy_rect.height;
+                                                                        int weight = h < 36 ? 3 : (h < 64 ? 2 : (h < 100 ? 1 : 0));
+                                                                        object_lit_cls |= weight << TIG_LIT25D_SHADOW_SHIFT;
+                                                                    }
                                                                     if (tig_art_tile_id_type_get(tile_art_id_at(loc)) == 0) {
                                                                         object_lit_cls |= TIG_LIT25D_INDOOR;
-                                                                        // Local experiment (weather): inside a building whose roof is
-                                                                        // lifted (the player is in), walls and things stay out of the fog.
-                                                                        if (roof_is_covered_loc(loc, true) && !roof_is_covered_loc(loc, false)) {
+                                                                        // Local experiment (weather): walls and things in a building stay
+                                                                        // out of the fog, like its floor, unless its roof is drawn over
+                                                                        // them (seen from the street).
+                                                                        if (!roof_is_solid_over(loc)) {
                                                                             object_lit_cls |= TIG_LIT25D_REVEALED;
                                                                         }
                                                                     }

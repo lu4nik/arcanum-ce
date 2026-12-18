@@ -118,7 +118,7 @@ float column_base(int2 q, float a)
     {
         return -1000000.0f;
     }
-    uint down = g >> uint(24);
+    uint down = ((g >> uint(24)) & 127u) * 2u;
     if (down == 0u)
     {
         return -1000000.0f;

@@ -28,6 +28,10 @@ extern "C" {
 // Objects and walls inside a building with its roof lifted (bit 21; on
 // floors that bit means water instead).
 #define TIG_LIT25D_REVEALED 32
+// Objects: how dark a shadow they cast, from their sprite height (bits
+// 22-23: 0 full .. 3 faint). Walls: bit 22 marks natural rock (caves).
+#define TIG_LIT25D_SHADOW_SHIFT 6
+#define TIG_LIT25D_NATURAL_WALL 64
 // Floor codes: water tile / edge tile that is partly water.
 #define TIG_LIT25D_WATER_ALL (1u << 21)
 #define TIG_LIT25D_WATER_EDGE (1u << 22)

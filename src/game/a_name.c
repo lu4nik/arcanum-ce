@@ -1998,3 +1998,37 @@ int a_name_tile_water_parts(tig_art_id_t aid)
 
     return parts;
 }
+
+// Local experiment (lit25d): walls of natural rock or trees (caves, mines,
+// tree and jungle walls), told by their structure name.
+bool a_name_wall_is_natural(tig_art_id_t art_id)
+{
+    static signed char cache[256];
+    static bool cache_init;
+    int num;
+
+    if (tig_art_type(art_id) != TIG_ART_TYPE_WALL) {
+        return false;
+    }
+
+    if (!cache_init) {
+        SDL_memset(cache, -1, sizeof(cache));
+        cache_init = true;
+    }
+
+    num = tig_art_wall_id_num_get(art_id);
+    if (num < 0 || num >= 256) {
+        return false;
+    }
+
+    if (cache[num] < 0) {
+        const char* name = num < num_wall_structures ? a_name_wall_get_structure(num) : NULL;
+        cache[num] = name != NULL
+            && (SDL_strcasestr(name, "cave") != NULL
+                || SDL_strcasestr(name, "mines") != NULL
+                || SDL_strcasestr(name, "tree wall") != NULL
+                || SDL_strcasestr(name, "jungle") != NULL);
+    }
+
+    return cache[num] != 0;
+}

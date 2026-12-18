@@ -17,6 +17,8 @@
 
 static tig_window_handle_t lit25d_window = TIG_WINDOW_HANDLE_INVALID;
 static TigVideoBuffer* lit25d_gbuf;
+// Scratch for faded roofs (see lit25d_blit_faded_roof).
+static TigVideoBuffer* lit25d_roofmask;
 static TigRect lit25d_window_rect;
 static int lit25d_origin_y;
 static TigPalette lit25d_palette;
@@ -52,6 +54,10 @@ static void lit25d_destroy_buffer(void)
         tig_video_buffer_destroy(lit25d_gbuf);
         lit25d_gbuf = NULL;
     }
+    if (lit25d_roofmask != NULL) {
+        tig_video_buffer_destroy(lit25d_roofmask);
+        lit25d_roofmask = NULL;
+    }
 }
 
 static bool lit25d_create_buffer(tig_window_handle_t iso_window_handle)
@@ -77,6 +83,11 @@ static bool lit25d_create_buffer(tig_window_handle_t iso_window_handle)
         return false;
     }
     tig_video_buffer_fill(lit25d_gbuf, NULL, 0);
+    if (tig_video_buffer_create(&vb_create_info, &lit25d_roofmask) != TIG_OK) {
+        lit25d_roofmask = NULL;
+    } else {
+        tig_video_buffer_fill(lit25d_roofmask, NULL, 0);
+    }
     lit25d_origin_y = 0;
     lit25d_margin_dirty = true;
     return true;
@@ -241,7 +252,7 @@ void lit25d_blit(const TigArtBlitInfo* blit_info, int anchor_y, int cls)
 
     // Anchors are stored in G-buffer coordinates, like the pixels themselves
     // (the buffer starts LIT25D_MARGIN above and left of the window).
-    code = ((uint32_t)(anchor_y + LIT25D_MARGIN - lit25d_origin_y) & 0xFFFFu) | ((uint32_t)(cls & 63) << TIG_LIT25D_CLASS_SHIFT);
+    code = ((uint32_t)(anchor_y + LIT25D_MARGIN - lit25d_origin_y) & 0xFFFFu) | ((uint32_t)(cls & 255) << TIG_LIT25D_CLASS_SHIFT);
     for (int i = 0; i < 256; i++) {
         lit25d_palette.colors[i] = code;
     }
@@ -263,6 +274,68 @@ void lit25d_blit(const TigArtBlitInfo* blit_info, int anchor_y, int cls)
         lit25d_char_seen(blit_info);
         lit25d_char_normals(blit_info, &dst_rect, code);
     }
+}
+
+// A roof faded or removed because the player is inside still makes the house a
+// solid block for sunlight: what shows through it gets the top bit set
+// (characters keep their normals there). Drawn last, over everything.
+void lit25d_blit_faded_roof(const TigArtBlitInfo* blit_info)
+{
+    TigArtBlitInfo info;
+    TigRect src_rect;
+    TigRect dst_rect;
+    TigVideoBufferData gb;
+    TigVideoBufferData mb;
+
+    if (!lit25d_active() || lit25d_roofmask == NULL) {
+        return;
+    }
+
+    for (int i = 0; i < 256; i++) {
+        lit25d_palette.colors[i] = 1;
+    }
+
+    info = *blit_info;
+    src_rect = *blit_info->src_rect;
+    dst_rect = *blit_info->dst_rect;
+    dst_rect.x += LIT25D_MARGIN;
+    dst_rect.y += LIT25D_MARGIN;
+    info.flags = (blit_info->flags & (TIG_ART_BLT_FLIP_X | TIG_ART_BLT_FLIP_Y)) | TIG_ART_BLT_PALETTE_OVERRIDE;
+    info.palette = &lit25d_palette;
+    info.src_rect = &src_rect;
+    info.dst_rect = &dst_rect;
+    info.dst_video_buffer = lit25d_roofmask;
+    info.scratch_video_buffer = NULL;
+    tig_art_blit(&info);
+
+    if (tig_video_buffer_lock(lit25d_gbuf) != TIG_OK) {
+        return;
+    }
+    if (tig_video_buffer_lock(lit25d_roofmask) != TIG_OK) {
+        tig_video_buffer_unlock(lit25d_gbuf);
+        return;
+    }
+    if (tig_video_buffer_data(lit25d_gbuf, &gb) == TIG_OK && gb.pixels != NULL
+        && tig_video_buffer_data(lit25d_roofmask, &mb) == TIG_OK && mb.pixels != NULL) {
+        int x0 = SDL_max(dst_rect.x, 0);
+        int y0 = SDL_max(dst_rect.y, 0);
+        int x1 = SDL_min(dst_rect.x + dst_rect.width, gb.width);
+        int y1 = SDL_min(dst_rect.y + dst_rect.height, gb.height);
+        for (int y = y0; y < y1; y++) {
+            uint32_t* g = (uint32_t*)((uint8_t*)gb.pixels + (size_t)y * (size_t)gb.pitch);
+            uint32_t* m = (uint32_t*)((uint8_t*)mb.pixels + (size_t)y * (size_t)mb.pitch);
+            for (int x = x0; x < x1; x++) {
+                if (m[x] != 0) {
+                    if (g[x] != 0 && ((g[x] >> 16) & 15u) != TIG_LIT25D_CLASS_CRITTER) {
+                        g[x] |= 0x80000000u;
+                    }
+                    m[x] = 0;
+                }
+            }
+        }
+    }
+    tig_video_buffer_unlock(lit25d_roofmask);
+    tig_video_buffer_unlock(lit25d_gbuf);
 }
 
 static float lit25d_brightness(tig_color_t color)

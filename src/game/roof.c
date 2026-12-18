@@ -251,8 +251,14 @@ void roof_draw(GameDrawInfo* draw_info)
     for (y = loc_rect.y1; y <= loc_rect.y2; y += 4) {
         for (x = loc_rect.x1; x <= loc_rect.x2; x += 4) {
             aid = roof_art_id_get(LOCATION_MAKE(x, y));
-            if (aid != TIG_ART_ID_INVALID
-                && !tig_art_roof_id_fill_get(aid)) {
+            // Local experiment (lit25d): the roof of the house the player is
+            // in is removed ("filled"); it isn't drawn, but it still marks the
+            // house as a solid block for sunlight.
+            bool removed = aid != TIG_ART_ID_INVALID && tig_art_roof_id_fill_get(aid);
+            if (removed && !lit25d_active()) {
+                continue;
+            }
+            if (aid != TIG_ART_ID_INVALID) {
                 roof_xy(LOCATION_MAKE(x, y), &loc_x, &loc_y);
                 if (loc_x > INT_MIN
                     && loc_x < INT_MAX
@@ -267,6 +273,15 @@ void roof_draw(GameDrawInfo* draw_info)
                             src_rect.width = dst_rect.width;
                             src_rect.height = dst_rect.height;
 
+                            if (removed) {
+                                art_blit_info.art_id = tig_art_roof_id_fade_set(tig_art_roof_id_fill_set(aid, 0), 0);
+                                art_blit_info.src_rect = &src_rect;
+                                art_blit_info.dst_rect = &dst_rect;
+                                art_blit_info.flags = 0;
+                                lit25d_blit_faded_roof(&art_blit_info);
+                                node = node->next;
+                                continue;
+                            }
                             art_blit_info.art_id = aid;
                             art_blit_info.src_rect = &src_rect;
                             art_blit_info.dst_rect = &dst_rect;
@@ -371,6 +386,8 @@ void roof_draw(GameDrawInfo* draw_info)
                             }
                             if ((art_blit_info.flags & TIG_ART_BLT_BLEND_ALPHA_ANY) == 0) {
                                 lit25d_blit(&art_blit_info, 0, TIG_LIT25D_CLASS_ROOF);
+                            } else {
+                                lit25d_blit_faded_roof(&art_blit_info);
                             }
                         }
                         node = node->next;
@@ -714,6 +731,24 @@ bool roof_is_covered_loc(int64_t loc, bool check_faded)
     }
 
     return true;
+}
+
+// Local experiment (weather): is a roof drawn solid over `loc` (it exists,
+// isn't removed and isn't faded because the player is inside)? Unlike
+// roof_is_covered_loc this ignores the shape of edge pieces, so the walls
+// along a building's edge count as under its roof.
+bool roof_is_solid_over(int64_t loc)
+{
+    tig_art_id_t aid;
+
+    if (!roof_enabled) {
+        return false;
+    }
+
+    aid = roof_art_id_get(location_make(location_get_x(loc) + 3, location_get_y(loc) + 3));
+    return aid != TIG_ART_ID_INVALID
+        && !tig_art_roof_id_fill_get(aid)
+        && !tig_art_roof_id_fade_get(aid);
 }
 
 // 0x43A110

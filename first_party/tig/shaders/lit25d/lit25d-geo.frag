@@ -41,7 +41,7 @@ float column_base(ivec2 q, float a) {
     if (q.x < 0 || q.y < 0 || q.x >= u_rect.z || q.y >= u_rect.w) return -1e6;
     uint g = texelFetch(u_gbuf, q, 0).r;
     if (((g >> 16) & 15u) != 3u) return -1e6;
-    uint down = g >> 24;
+    uint down = ((g >> 24) & 127u) * 2u;
     if (down == 0u) return -1e6;
     return clamp(float(q.y) + float(down), a - 26.0, a + 26.0);
 }

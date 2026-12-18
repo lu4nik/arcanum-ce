@@ -45,6 +45,7 @@ bool a_name_wall_aid_to_fname(tig_art_id_t art_id, char* path, size_t maxlen);
 tig_art_id_t a_name_wall_aid_damage_set(tig_art_id_t art_id, unsigned int flags);
 int a_name_num_wall_structures(void);
 char* a_name_wall_get_structure(int index);
+bool a_name_wall_is_natural(tig_art_id_t art_id);
 bool a_name_light_init(void);
 void a_name_light_exit(void);
 bool a_name_light_aid_to_fname(tig_art_id_t aid, char* fname, size_t maxlen);

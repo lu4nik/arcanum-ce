@@ -5,10 +5,15 @@
 #include <tig/video.h>
 #include <tig/window.h>
 
+#include <tig/core.h>
+
+#include "game/gamelib.h"
 #include "game/highres_config.h"
 #include "game/light.h"
 #include "game/location.h"
 #include "game/map.h"
+#include "game/obj.h"
+#include "game/player.h"
 #include "game/roof.h"
 #include "game/tile.h"
 #include "game/timeevent.h"
@@ -49,6 +54,8 @@ static int weather_mode = -1; // config value, or set by weather_cycle
 static const float weather_slant = -0.14f;
 
 static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height);
+static void weather_sound_update(float intensity);
+static void weather_sound_exit(void);
 
 static float weather_rand(void)
 {
@@ -71,6 +78,7 @@ bool weather_init(tig_window_handle_t iso_window_handle)
 void weather_exit(void)
 {
     tig_video_set_world_overlay(NULL);
+    weather_sound_exit();
     weather_window = TIG_WINDOW_HANDLE_INVALID;
     weather_num_drops = 0;
 }
@@ -251,6 +259,7 @@ static bool weather_query(int width, int height)
 
     if (weather_window == TIG_WINDOW_HANDLE_INVALID || weather_get_mode() == 0) {
         weather_set_dim(0);
+        weather_sound_update(0.0f);
         return false;
     }
 
@@ -260,6 +269,7 @@ static bool weather_query(int width, int height)
         weather_fog_amount = 0.0f;
         weather_num_drops = 0;
         weather_set_dim(0);
+        weather_sound_update(0.0f);
         return false;
     }
 
@@ -312,6 +322,7 @@ static bool weather_query(int width, int height)
         cloud = weather_fog_amount * 0.5f;
     }
     weather_set_dim(((int)((cloud > 1.0f ? 1.0f : cloud) * 10.0f + 0.5f)) * 10);
+    weather_sound_update(weather_intensity);
 
     if (weather_intensity < 0.02f) {
         weather_num_drops = 0;
@@ -471,4 +482,205 @@ void weather_cycle(void)
     weather_mode = (weather_get_mode() + 1) % 4;
     highres_config_save_int("Weather", weather_mode);
     tig_debug_printf("Weather: %s\n", names[weather_mode]);
+}
+
+// Rain sound, synthesized (the game has none): band-limited noise for the
+// wash, a low rumble, and single drops ticking on things. It plays on its own
+// SDL audio stream, follows the rain and the effects volume, and is muffled
+// while the player is indoors.
+
+#define WEATHER_AUDIO_RATE 44100
+#define WEATHER_AUDIO_VOICES 48
+// Single drop ticks (sine pings) sounded synthetic: off.
+#define WEATHER_AUDIO_DROPS 0.0f
+
+typedef struct WeatherDropVoice {
+    float amp;
+    float decay;
+    float phase;
+    float step;
+    float pan;
+} WeatherDropVoice;
+
+typedef struct WeatherAudio {
+    uint32_t rng;
+    float gain; // smoothed
+    float muffle; // smoothed, 0 open .. 1 indoors
+    float intensity; // smoothed
+    float lp_hi[2];
+    float lp_lo[2];
+    float lp_wash[2];
+    float lp_rumble[2];
+    float lp_out[2];
+    float swell;
+    float swell_target;
+    int swell_count;
+    WeatherDropVoice voices[WEATHER_AUDIO_VOICES];
+} WeatherAudio;
+
+static SDL_AudioStream* weather_audio_stream;
+static bool weather_audio_failed;
+static WeatherAudio weather_audio;
+// Written by the game thread, read by the audio thread (x 10000).
+static SDL_AtomicInt weather_audio_gain_target;
+static SDL_AtomicInt weather_audio_muffle_target;
+static SDL_AtomicInt weather_audio_intensity_target;
+
+static inline float weather_audio_noise(WeatherAudio* a)
+{
+    a->rng ^= a->rng << 13;
+    a->rng ^= a->rng >> 17;
+    a->rng ^= a->rng << 5;
+    return (float)(a->rng >> 8) / 8388608.0f - 1.0f;
+}
+
+static inline float weather_audio_unit(WeatherAudio* a)
+{
+    return 0.5f * (weather_audio_noise(a) + 1.0f);
+}
+
+static inline float weather_audio_coef(float hz)
+{
+    return 1.0f - expf(-6.2831853f * hz / (float)WEATHER_AUDIO_RATE);
+}
+
+static void SDLCALL weather_audio_callback(void* userdata, SDL_AudioStream* stream, int additional_amount, int total_amount)
+{
+    WeatherAudio* a = (WeatherAudio*)userdata;
+    float buf[1024];
+    (void)total_amount;
+
+    // Silent while the game is in the background, like its own sounds.
+    float gain_t = tig_get_active() ? (float)SDL_GetAtomicInt(&weather_audio_gain_target) / 10000.0f : 0.0f;
+    float muffle_t = (float)SDL_GetAtomicInt(&weather_audio_muffle_target) / 10000.0f;
+    float inten_t = (float)SDL_GetAtomicInt(&weather_audio_intensity_target) / 10000.0f;
+    const float smooth = 1.0f / (0.4f * WEATHER_AUDIO_RATE);
+    const float c_lo = weather_audio_coef(350.0f);
+    const float c_wash = weather_audio_coef(900.0f);
+    const float c_rumble = weather_audio_coef(140.0f);
+
+    while (additional_amount > 0) {
+        int frames = additional_amount / (int)(2 * sizeof(float));
+        if (frames > 512) {
+            frames = 512;
+        }
+        if (frames <= 0) {
+            break;
+        }
+
+        float c_hi = weather_audio_coef(7000.0f - 5800.0f * a->muffle);
+        float c_out = weather_audio_coef(16000.0f - 15200.0f * a->muffle);
+        float drop_rate = (35.0f + 260.0f * a->intensity) / (float)WEATHER_AUDIO_RATE;
+        float hiss_level = 0.20f + 0.80f * a->intensity;
+
+        for (int i = 0; i < frames; i++) {
+            a->gain += (gain_t - a->gain) * smooth;
+            a->muffle += (muffle_t - a->muffle) * smooth;
+            a->intensity += (inten_t - a->intensity) * smooth;
+
+            // Slow swells, as gusts carry the rain.
+            if (--a->swell_count <= 0) {
+                a->swell_target = 0.75f + 0.5f * weather_audio_unit(a);
+                a->swell_count = WEATHER_AUDIO_RATE / 2 + (int)(weather_audio_unit(a) * WEATHER_AUDIO_RATE);
+            }
+            a->swell += (a->swell_target - a->swell) * (1.0f / WEATHER_AUDIO_RATE);
+
+            if (WEATHER_AUDIO_DROPS > 0.0f && weather_audio_unit(a) < drop_rate) {
+                for (int v = 0; v < WEATHER_AUDIO_VOICES; v++) {
+                    WeatherDropVoice* d = &(a->voices[v]);
+                    if (d->amp < 0.002f) {
+                        float hz = 1400.0f + 4200.0f * weather_audio_unit(a);
+                        d->amp = 0.08f + 0.32f * weather_audio_unit(a) * weather_audio_unit(a);
+                        d->decay = expf(-1.0f / ((0.002f + 0.006f * weather_audio_unit(a)) * WEATHER_AUDIO_RATE));
+                        d->phase = 0.0f;
+                        d->step = 6.2831853f * hz / (float)WEATHER_AUDIO_RATE;
+                        d->pan = weather_audio_unit(a);
+                        break;
+                    }
+                }
+            }
+
+            float drops[2] = { 0.0f, 0.0f };
+            for (int v = 0; v < WEATHER_AUDIO_VOICES; v++) {
+                WeatherDropVoice* d = &(a->voices[v]);
+                if (d->amp >= 0.002f) {
+                    float x = d->amp * sinf(d->phase);
+                    d->phase += d->step;
+                    d->step *= 0.99995f; // a slight downward chirp
+                    d->amp *= d->decay;
+                    drops[0] += x * (1.0f - d->pan);
+                    drops[1] += x * d->pan;
+                }
+            }
+
+            for (int ch = 0; ch < 2; ch++) {
+                float n = weather_audio_noise(a);
+                a->lp_hi[ch] += (n - a->lp_hi[ch]) * c_hi;
+                a->lp_lo[ch] += (a->lp_hi[ch] - a->lp_lo[ch]) * c_lo;
+                float hiss = a->lp_hi[ch] - a->lp_lo[ch];
+                a->lp_wash[ch] += (n - a->lp_wash[ch]) * c_wash;
+                a->lp_rumble[ch] += (n - a->lp_rumble[ch]) * c_rumble;
+                float sig = hiss * 0.55f * hiss_level * a->swell
+                    + a->lp_wash[ch] * 0.35f * a->intensity * a->swell
+                    + a->lp_rumble[ch] * (0.6f + 1.2f * a->muffle) * a->intensity
+                    + drops[ch] * (1.0f - 0.6f * a->muffle) * WEATHER_AUDIO_DROPS;
+                a->lp_out[ch] += (sig - a->lp_out[ch]) * c_out;
+                float out = a->lp_out[ch] * a->gain;
+                buf[i * 2 + ch] = out > 1.0f ? 1.0f : (out < -1.0f ? -1.0f : out);
+            }
+        }
+
+        SDL_PutAudioStreamData(stream, buf, frames * (int)(2 * sizeof(float)));
+        additional_amount -= frames * (int)(2 * sizeof(float));
+    }
+}
+
+static void weather_sound_update(float intensity)
+{
+    float gain = 0.0f;
+    float muffle = 0.0f;
+
+    if (intensity > 0.0f && tig_get_active()) {
+        int volume = settings_get_value(&settings, EFFECTS_VOLUME_KEY);
+        gain = powf(intensity, 0.7f) * (float)volume / 10.0f * 0.15f;
+
+        int64_t pc = player_get_local_pc_obj();
+        if (pc != OBJ_HANDLE_NULL) {
+            int64_t loc = obj_field_int64_get(pc, OBJ_F_LOCATION);
+            if (tig_art_tile_id_type_get(tile_art_id_at(loc)) == 0) {
+                muffle = 1.0f;
+                gain *= 0.8f; // about as loud as before indoors, just duller
+            }
+        }
+    }
+
+    if (gain > 0.0f && weather_audio_stream == NULL && !weather_audio_failed) {
+        SDL_AudioSpec spec;
+        spec.format = SDL_AUDIO_F32;
+        spec.channels = 2;
+        spec.freq = WEATHER_AUDIO_RATE;
+        SDL_memset(&weather_audio, 0, sizeof(weather_audio));
+        weather_audio.rng = 0x2545F491u;
+        weather_audio.swell = 1.0f;
+        weather_audio_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, weather_audio_callback, &weather_audio);
+        if (weather_audio_stream == NULL) {
+            tig_debug_printf("Weather: no rain sound: %s\n", SDL_GetError());
+            weather_audio_failed = true;
+        } else {
+            SDL_ResumeAudioStreamDevice(weather_audio_stream);
+        }
+    }
+
+    SDL_SetAtomicInt(&weather_audio_gain_target, (int)(gain * 10000.0f));
+    SDL_SetAtomicInt(&weather_audio_muffle_target, (int)(muffle * 10000.0f));
+    SDL_SetAtomicInt(&weather_audio_intensity_target, (int)(intensity * 10000.0f));
+}
+
+static void weather_sound_exit(void)
+{
+    if (weather_audio_stream != NULL) {
+        SDL_DestroyAudioStream(weather_audio_stream);
+        weather_audio_stream = NULL;
+    }
+    SDL_SetAtomicInt(&weather_audio_gain_target, 0);
 }
