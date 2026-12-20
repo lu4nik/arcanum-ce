@@ -556,7 +556,6 @@ bool lit25d_margin_pass(void)
 // Draws the objects and roofs around the screen into the G-buffer only.
 void lit25d_draw_margin(GameDrawInfo* draw_info)
 {
-    TigRect strips[4];
     TigRectListNode* head = NULL;
     TigRectListNode* tail = NULL;
     TigRectListNode** saved_rects;
@@ -569,10 +568,12 @@ void lit25d_draw_margin(GameDrawInfo* draw_info)
     }
     lit25d_margin_dirty = false;
 
-    strips[0] = (TigRect){ -m, -m, w + 2 * m, m };
-    strips[1] = (TigRect){ -m, h, w + 2 * m, m };
-    strips[2] = (TigRect){ -m, 0, m, h };
-    strips[3] = (TigRect){ w, 0, m, h };
+    TigRect strips[4] = {
+        { -m, -m, w + 2 * m, m },
+        { -m, h, w + 2 * m, m },
+        { -m, 0, m, h },
+        { w, 0, m, h },
+    };
 
     for (int i = 0; i < 4; i++) {
         TigRect tmp = strips[i];
