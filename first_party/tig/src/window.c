@@ -74,6 +74,7 @@ static void tig_window_modal_dialog_refresh(TigRect* rect);
 static bool tig_window_modal_dialog_create_buttons(int type, tig_window_handle_t window_handle);
 static bool tig_window_modal_dialog_init(void);
 static void tig_window_modal_dialog_exit(void);
+static void tig_window_fill_uncovered(const TigRect* rect);
 
 // 0x5BED98
 static tig_window_handle_t tig_window_modal_dialog_window_handle = TIG_WINDOW_HANDLE_INVALID;
@@ -559,7 +560,8 @@ void sub_51D050(TigRect* src_rect, TigVideoBuffer* dst_video_buffer, int dx, int
     while (head != NULL) {
         node = head;
         head = head->next;
-        tig_video_fill(&(node->rect), 0);
+        // CE: was a black fill; see tig_window_set_backdrop.
+        tig_window_fill_uncovered(&(node->rect));
         tig_rect_node_destroy(node);
     }
 
@@ -1908,4 +1910,132 @@ tig_window_handle_t tig_window_top_fullscreen(int screen_width, int screen_heigh
     }
 
     return TIG_WINDOW_HANDLE_INVALID;
+}
+
+// Local tweak: see window.h.
+static TigVideoBuffer* tig_window_backdrop;
+static int tig_window_backdrop_width;
+static int tig_window_backdrop_height;
+
+void tig_window_set_backdrop(TigVideoBuffer* video_buffer)
+{
+    TigVideoBufferData video_buffer_data;
+
+    tig_window_backdrop = NULL;
+    if (video_buffer != NULL
+        && tig_video_buffer_data(video_buffer, &video_buffer_data) == TIG_OK
+        && video_buffer_data.width > 0
+        && video_buffer_data.height > 0) {
+        tig_window_backdrop = video_buffer;
+        tig_window_backdrop_width = video_buffer_data.width;
+        tig_window_backdrop_height = video_buffer_data.height;
+    }
+
+    if (tig_window_initialized) {
+        tig_window_invalidate_rect(NULL);
+    }
+}
+
+// Tiles the backdrop over `rect`, anchored on the screen centre so the
+// pattern is symmetric around the centred UI. With a window, `rect` is in its
+// coordinates and the tiles go into its buffer; otherwise straight to the
+// screen.
+static void tig_window_tile_backdrop(TigWindow* win, const TigRect* rect)
+{
+    TigVideoBufferBlitInfo vb_blit_info;
+    TigRect src_rect;
+    TigRect dst_rect;
+    int w = tig_window_backdrop_width;
+    int h = tig_window_backdrop_height;
+    int anchor_x = tig_window_screen_rect.width / 2;
+    int anchor_y = tig_window_screen_rect.height / 2;
+    int x0;
+    int y0;
+    int tx;
+    int ty;
+
+    if (win != NULL) {
+        anchor_x -= win->frame.x;
+        anchor_y -= win->frame.y;
+    }
+
+    x0 = rect->x - ((rect->x - anchor_x) % w + w) % w;
+    y0 = rect->y - ((rect->y - anchor_y) % h + h) % h;
+
+    for (ty = y0; ty < rect->y + rect->height; ty += h) {
+        for (tx = x0; tx < rect->x + rect->width; tx += w) {
+            dst_rect.x = tx > rect->x ? tx : rect->x;
+            dst_rect.y = ty > rect->y ? ty : rect->y;
+            dst_rect.width = SDL_min(tx + w, rect->x + rect->width) - dst_rect.x;
+            dst_rect.height = SDL_min(ty + h, rect->y + rect->height) - dst_rect.y;
+            if (dst_rect.width <= 0 || dst_rect.height <= 0) {
+                continue;
+            }
+
+            src_rect.x = dst_rect.x - tx;
+            src_rect.y = dst_rect.y - ty;
+            src_rect.width = dst_rect.width;
+            src_rect.height = dst_rect.height;
+
+            if (win != NULL) {
+                vb_blit_info.flags = 0;
+                vb_blit_info.src_video_buffer = tig_window_backdrop;
+                vb_blit_info.src_rect = &src_rect;
+                vb_blit_info.dst_video_buffer = win->video_buffer;
+                vb_blit_info.dst_rect = &dst_rect;
+                tig_video_buffer_blit(&vb_blit_info);
+            } else {
+                tig_video_blit(tig_window_backdrop, &src_rect, &dst_rect);
+            }
+        }
+    }
+}
+
+static void tig_window_fill_uncovered(const TigRect* rect)
+{
+    if (tig_window_backdrop == NULL) {
+        tig_video_fill(rect, 0);
+        return;
+    }
+
+    tig_window_tile_backdrop(NULL, rect);
+}
+
+int tig_window_fill_backdrop(tig_window_handle_t window_handle, TigRect* rect)
+{
+    TigWindow* win;
+    TigRect window_rect;
+    TigRect clamped_rect;
+    TigRect dirty_rect;
+
+    if (tig_window_backdrop == NULL) {
+        return tig_window_fill(window_handle, rect, 0);
+    }
+
+    if (window_handle == TIG_WINDOW_HANDLE_INVALID) {
+        return TIG_ERR_INVALID_PARAM;
+    }
+
+    win = &(windows[tig_window_handle_to_index(window_handle)]);
+
+    window_rect.x = 0;
+    window_rect.y = 0;
+    window_rect.width = win->frame.width;
+    window_rect.height = win->frame.height;
+    if (rect == NULL) {
+        clamped_rect = window_rect;
+    } else if (tig_rect_intersection(rect, &window_rect, &clamped_rect) != TIG_OK) {
+        return TIG_OK;
+    }
+
+    tig_window_tile_backdrop(win, &clamped_rect);
+
+    if ((win->flags & TIG_WINDOW_HIDDEN) == 0) {
+        dirty_rect = clamped_rect;
+        dirty_rect.x += win->frame.x;
+        dirty_rect.y += win->frame.y;
+        tig_window_invalidate_rect(&dirty_rect);
+    }
+
+    return TIG_OK;
 }

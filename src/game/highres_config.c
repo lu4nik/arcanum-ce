@@ -39,6 +39,11 @@ void highres_config_load(void)
         highres_config.logos = false;
         highres_config.intro = false;
     }
+
+    // Local test hook: ARCANUM_BACKDROP=0/1 overrides "Backdrop".
+    if (SDL_getenv("ARCANUM_BACKDROP") != NULL) {
+        highres_config.backdrop = SDL_atoi(SDL_getenv("ARCANUM_BACKDROP")) != 0;
+    }
 }
 
 const HighResConfig* highres_config_get(void)
@@ -58,6 +63,7 @@ void highres_config_reset(void)
     highres_config.smooth_ui = true;
     highres_config.lighting = false;
     highres_config.weather = 0;
+    highres_config.backdrop = true;
     highres_config.renderer = 0;
     highres_config.wheel_scroll = 24;
     highres_config.auto_save = 10;
@@ -153,6 +159,8 @@ void highres_config_parse_line(char* line)
         highres_config.max_fps = value >= 10 ? value : 0;
     } else if (SDL_strcasecmp(key_start, "Lighting") == 0) {
         highres_config.lighting = value != 0;
+    } else if (SDL_strcasecmp(key_start, "Backdrop") == 0) {
+        highres_config.backdrop = value != 0;
     } else if (SDL_strcasecmp(key_start, "Weather") == 0) {
         highres_config.weather = value >= 0 && value <= 3 ? value : 0;
     } else if (SDL_strcasecmp(key_start, "SmoothUI") == 0) {

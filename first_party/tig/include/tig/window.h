@@ -132,6 +132,14 @@ int tig_window_move(tig_window_handle_t window_handle, int x, int y);
 bool tig_window_accepts_input(tig_window_handle_t window_handle);
 tig_window_handle_t tig_window_top_with_buttons(void);
 
+// Local tweak: screen areas no window covers (the margins around the centred
+// 800x600 menus) are tiled with this buffer instead of filled black. The
+// caller owns the buffer; pass NULL before destroying it to restore black.
+void tig_window_set_backdrop(TigVideoBuffer* video_buffer);
+// Local tweak: fills `rect` (window coordinates, NULL = all) of a window with
+// the backdrop, or black when there is none.
+int tig_window_fill_backdrop(tig_window_handle_t window_handle, TigRect* rect);
+
 #ifdef __cplusplus
 }
 #endif

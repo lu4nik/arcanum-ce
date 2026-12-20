@@ -25,6 +25,7 @@ typedef struct HighResConfig {
     int gamepad_pan_speed; // Local tweak: map pan px/s at full right stick
     bool lighting; // Local experiment: 2.5D lighting pass (Shift+F9), off by default
     int weather; // Local experiment: 0 off, 1 changes with game time, 2 always raining
+    bool backdrop; // Local tweak: tile wood from the game's art around centred 800x600 screens, 0 = black
 
 } HighResConfig;
 

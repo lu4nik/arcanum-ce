@@ -98,7 +98,9 @@ void sub_557FD0(const char* str)
         rect = window_data.rect;
     }
 
-    tig_window_fill(iso_window_handle, &rect, tig_color_make(0, 0, 0));
+    // CE: the empty view behind the centred menus shows the wood backdrop
+    // (HighRes "Backdrop"), black when it is off.
+    tig_window_fill_backdrop(iso_window_handle, &rect);
 
     if (str != NULL && *str != '\0') {
         tig_font_push(dword_64C70C);
