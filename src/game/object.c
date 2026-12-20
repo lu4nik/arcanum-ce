@@ -3613,8 +3613,15 @@ void object_list_vicinity_loc(int64_t loc, unsigned int flags, ObjectList* objec
     location_xy(center_loc, &center_x, &center_y);
     location_xy(loc, &x, &y);
 
-    screen_rect.x = (int)(x - center_x);
-    screen_rect.y = (int)(y - center_y);
+    // CE: the vicinity used by scripts, combat and AI was the iso window,
+    // i.e. at most 800x600 in the original game. With a larger window it
+    // reached further, so NPCs could react to the PC from farther away. Keep
+    // the original 800x600 area, centred on `loc` as before (the Windows High
+    // Resolution Patch does the same with LoopCheckWidth/Height).
+    screen_rect.width = SDL_min(window_data.rect.width, 800);
+    screen_rect.height = SDL_min(window_data.rect.height, 600);
+    screen_rect.x = (int)(x - center_x) + (window_data.rect.width - screen_rect.width) / 2;
+    screen_rect.y = (int)(y - center_y) + (window_data.rect.height - screen_rect.height) / 2;
 
     if (location_screen_rect_to_loc_rect(&screen_rect, &loc_rect)) {
         object_list_rect(&loc_rect, flags, objects);
