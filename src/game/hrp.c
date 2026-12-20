@@ -202,10 +202,11 @@ static void hrp_backdrop_create(void)
         tig_video_buffer_unlock(hrp_backdrop_video_buffer);
     }
 
-    // Slightly darker than the plaque so the menu stays the focus.
+    // Darker and a little warmer than the plaque, close to the HighRes patch's
+    // backdrop, so the menu stays the focus.
     dst_rect.width = w * 2;
     dst_rect.height = h * 2;
-    tig_video_buffer_tint(hrp_backdrop_video_buffer, &dst_rect, tig_color_make(190, 190, 190), TIG_VIDEO_BUFFER_TINT_MODE_MUL);
+    tig_video_buffer_tint(hrp_backdrop_video_buffer, &dst_rect, tig_color_make(150, 120, 120), TIG_VIDEO_BUFFER_TINT_MODE_MUL);
 
     tig_window_set_backdrop(hrp_backdrop_video_buffer);
 }
