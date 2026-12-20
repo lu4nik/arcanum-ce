@@ -1,6 +1,6 @@
+#include "game/gamelib.h"
 #include "game/lit25d.h"
 #include "game/weather.h"
-#include "game/gamelib.h"
 
 #include <stdio.h>
 

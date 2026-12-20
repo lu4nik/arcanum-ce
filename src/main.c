@@ -11,8 +11,6 @@
 
 #include <tig/tig.h>
 
-#include "game/lit25d.h"
-#include "game/weather.h"
 #include "game/ai.h"
 #include "game/anim.h"
 #include "game/combat.h"
@@ -27,6 +25,7 @@
 #include "game/item.h"
 #include "game/level.h"
 #include "game/light_scheme.h"
+#include "game/lit25d.h"
 #include "game/location.h"
 #include "game/magictech.h"
 #include "game/map.h"
@@ -45,6 +44,7 @@
 #include "game/tc.h"
 #include "game/tech.h"
 #include "game/wallcheck.h"
+#include "game/weather.h"
 #include "tig/gamepad.h"
 #include "tig/scalefx_gl.h"
 #include "ui/charedit_ui.h"
