@@ -33,6 +33,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_APP="$REPO/out/build/macos/Release/Arcanum Community Edition.app"
 TEST_APP="$GAME_DIR/Arcanum CE test.app"
 PLAYER_APP="$GAME_DIR/Arcanum Community Edition.app"
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 SAVE=""
 TIMEOUT=60
@@ -110,5 +111,13 @@ if kill -0 "$PID" 2>/dev/null; then
     echo "test_run: stopped after ${i}s"
 else
     echo "test_run: the game exited by itself after ${i}s (crash? see $LOG)"
+fi
+
+# Drop the test copy so it does not show up next to the player's game in
+# Launchpad / Spotlight (macOS registers every .app it sees).
+if [ "$USE_INSTALLED" != 1 ]; then
+    sleep 1
+    "$LSREGISTER" -u "$TEST_APP" >/dev/null 2>&1
+    rm -rf "$TEST_APP"
 fi
 exit 0
