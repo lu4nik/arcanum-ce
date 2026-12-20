@@ -130,7 +130,7 @@ static void gamelib_unload_module_data(void);
 
 // 0x59A330
 static GameLibModule gamelib_modules[] = {
-    { "HighResolution", hrp_init, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, hrp_resize },
+    { "HighResolution", hrp_init, NULL, hrp_mod_load, NULL, hrp_exit, NULL, NULL, NULL, NULL, hrp_resize },
     { "Description", description_init, NULL, description_mod_load, description_mod_unload, description_exit, NULL, NULL, NULL, NULL, NULL },
     { "Item-Effect", item_effect_init, NULL, item_effect_mod_load, item_effect_mod_unload, item_effect_exit, NULL, NULL, NULL, NULL, NULL },
     { "Teleport", teleport_init, teleport_reset, NULL, NULL, teleport_exit, teleport_ping, NULL, NULL, NULL, NULL },

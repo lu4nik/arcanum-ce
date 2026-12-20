@@ -13,6 +13,8 @@ typedef unsigned int Gravity;
 #define GRAVITY_CENTER_VERTICAL 0x20
 
 bool hrp_init(GameInitInfo* init_info);
+bool hrp_mod_load(void);
+void hrp_exit(void);
 void hrp_resize(GameResizeInfo* resize_info);
 void hrp_apply(TigRect* rect, Gravity gravity);
 void hrp_center(int* x, int* y);
