@@ -12,6 +12,7 @@
 #define OBJECT_RETURN_ADDRESS() __builtin_return_address(0)
 #endif
 
+#include "game/a_name.h"
 #include "game/ai.h"
 #include "game/anim.h"
 #include "game/critter.h"
@@ -35,7 +36,6 @@
 #include "game/proto.h"
 #include "game/reaction.h"
 #include "game/resistance.h"
-#include "game/a_name.h"
 #include "game/roof.h"
 #include "game/scroll.h"
 #include "game/sector.h"

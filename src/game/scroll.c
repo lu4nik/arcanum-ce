@@ -1,5 +1,5 @@
-#include "game/lit25d.h"
 #include "game/scroll.h"
+#include "game/lit25d.h"
 
 #include "game/gamelib.h"
 #include "game/gsound.h"
