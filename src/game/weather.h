@@ -19,6 +19,9 @@ float weather_wetness(void);
 // Ground fog, 0..1.
 float weather_fog(void);
 
+// Dust motes in the wind for the climate here: 0 none, 1 normal, up to 3.
+float weather_dust(void);
+
 // World position (mod 4096) of a point given in iso window coords.
 void weather_world_offset(float wx, float wy, float* x, float* y);
 

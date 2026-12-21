@@ -12,7 +12,7 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
     vec4 u_hd;        // HD tiles: x, y = a tile's top-left (G-buffer), z = scale, w = layers
     vec4 u_lpos[64];  // x, y (G-buffer), z, radius
     vec4 u_lcol[64];  // rgb, a = flicker
-    vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096)
+    vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096), w = dust
 };
 #define u_origin u_iparams.x
 #define u_mode u_iparams.y
@@ -194,9 +194,268 @@ float fog_noise(vec2 p, float period) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// Moving water. The view's world offset comes mod 4096, so every wave has a
+// whole number of wavelengths in 4096 pixels (world y counts double: the
+// iso view halves it) and the pattern stays seamless when the offset wraps.
+const float TAU = 6.2831853;
+float g_wave_h;
+vec2 g_ripple_grad;
+vec2 g_water_grad; // total slope of the waves, zero when the water is still
+vec2 water_waves(vec2 wp) {
+    // (cycles per 4096 px in x, in y, speed, amplitude)
+    // Swells first, ripples after; the ripples come in patches (gusts), so
+    // the surface does not read as one regular pattern.
+    const vec4 W[7] = vec4[7](
+        vec4(11.0, 7.0, 0.55, 1.00),
+        vec4(-8.0, 13.0, 0.43, 0.80),
+        vec4(5.0, -17.0, 0.37, 0.55),
+        vec4(37.0, -21.0, 1.30, 0.30),
+        vec4(-29.0, -41.0, 1.70, 0.25),
+        vec4(67.0, 53.0, 2.40, 0.12),
+        vec4(-83.0, 31.0, 2.90, 0.10));
+    vec2 grad = vec2(0.0);
+    vec2 ripple = vec2(0.0);
+    float h = 0.0;
+    float gust = 0.35 + 0.65 * fog_noise((wp + vec2(u_time * 9.0, u_time * 4.0)) / 256.0, 16.0);
+    for (int i = 0; i < 7; i++) {
+        vec2 k = W[i].xy * (TAU / 4096.0);
+        float ph = dot(k, wp) - u_time * W[i].z;
+        float a = W[i].w * (i < 3 ? 1.0 : gust);
+        h += a * sin(ph);
+        vec2 g = a * cos(ph) * k;
+        grad += g;
+        if (i >= 3) ripple += g;
+    }
+    g_wave_h = h;
+    g_ripple_grad = ripple;
+    g_water_grad = grad;
+    return grad;
+}
+float water_hash(vec2 c, vec2 period) {
+    c = mod(c, period);
+    return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453);
+}
+// Water pixel on a shore tile: the same test as in main().
+bool water_look(vec3 c) {
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    return c.g >= c.r * 0.95 && l < 0.42;
+}
+bool water_code(uint c) {
+    return c != NONE && cls_of(c) == 0u && ((c >> 20) & 1u) == 0u && ((c >> 21) & 3u) != 0u;
+}
+// Is the G-buffer pixel q land (for the shore)? Off-screen counts as water.
+bool land_at(ivec2 q) {
+    uint c = code_at(q);
+    if (c == NONE || cls_of(c) != 0u) return false;
+    uint wb = (c >> 21) & 3u;
+    if ((wb & 1u) != 0u) return false;
+    if (wb == 0u) return true;
+    return !water_look(texelFetch(u_color, q + u_rect.xy, 0).rgb);
+}
+vec3 water_fetch(vec2 sp) {
+    ivec2 i0 = ivec2(floor(sp));
+    vec2 f = sp - vec2(i0);
+    vec3 a = texelFetch(u_color, i0, 0).rgb;
+    vec3 b = texelFetch(u_color, i0 + ivec2(1, 0), 0).rgb;
+    vec3 c = texelFetch(u_color, i0 + ivec2(0, 1), 0).rgb;
+    vec3 d = texelFetch(u_color, i0 + ivec2(1, 1), 0).rgb;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// The painted water, moved: samples shift with the waves (only from other
+// water of the same tile kind), the wave slope adds light and shade, and
+// crests run up to the shore with a little foam; rain rings in the rain.
+vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
+    vec2 pw = vec2(q) + u_weather.yz;
+    vec2 wp = vec2(pw.x, pw.y * 2.0);
+    vec2 grad = water_waves(wp);
+    float h = g_wave_h;
+    // Back to screen space: world y is half as tall on screen.
+    vec2 d = vec2(grad.x, grad.y * 2.0) * 120.0;
+    d = clamp(d, vec2(-2.5), vec2(2.5));
+    ivec2 qs = q + ivec2(floor(d + 0.5));
+    uint cs = code_at(qs);
+    bool whole = ((code >> 21) & 1u) != 0u;
+    if (cs == code || (whole && water_code(cs) && ((cs >> 21) & 1u) != 0u)) {
+        vec3 moved = water_fetch(vec2(p) + d);
+        if (whole || water_look(moved)) src = moved;
+    }
+    float l = dot(src, vec3(0.299, 0.587, 0.114));
+    // Slope towards the light (from the upper left) brightens, away darkens.
+    // Mostly the ripples catch the light; the long swells only a little.
+    vec2 lit = g_ripple_grad + (grad - g_ripple_grad) * 0.25;
+    float slope = dot(lit, vec2(-0.55, -0.83)) * 140.0;
+    float day = max(u_sun * (1.0 - u_night), 0.25);
+    src *= 1.0 + 0.02 * h;
+    src += vec3(0.55, 0.62, 0.68) * clamp(slope, -0.5, 0.8) * 0.05 * day * (0.6 + l);
+
+    // Shore: the distance to land, from a few probes around the pixel.
+    if ((u_skip & 128) == 0) {
+        float dist = 60.0;
+        const float R[4] = float[4](7.0, 15.0, 27.0, 42.0);
+        for (int r = 0; r < 4 && dist > 59.0; r++) {
+            for (int k = 0; k < 8; k++) {
+                float a = float(k) * 0.7853982 + float(r) * 0.39;
+                ivec2 o = ivec2(floor(vec2(cos(a), sin(a) * 0.5) * R[r] + 0.5));
+                if (land_at(q + o)) { dist = R[r]; break; }
+            }
+        }
+        if (dist < 59.0) {
+            float near = 1.0 - smoothstep(10.0, 50.0, dist);
+            // Phase grows with the distance, so crests travel to the shore.
+            float jit = 3.0 * sin(wp.x * 0.021 + wp.y * 0.013);
+            float c = sin((dist + jit) * (TAU / 22.0) + u_time * 1.7 + h * 0.6);
+            float crest = smoothstep(0.55, 1.0, c) * near;
+            src += vec3(0.05, 0.06, 0.06) * crest * (0.4 + 0.6 * day);
+            // Foam only on short bits of a crest, right at the shore.
+            float bit = smoothstep(0.55, 0.8, fog_noise((wp + vec2(0.0, u_time * 3.0)) / 32.0, 128.0));
+            float foam = smoothstep(0.8, 1.0, c) * (1.0 - smoothstep(4.0, 18.0, dist)) * bit;
+            src = mix(src, vec3(0.78, 0.82, 0.84) * (0.35 + 0.65 * day), foam * 0.18);
+        }
+    }
+
+    // Rain: rings spreading from where the drops hit.
+    if (u_wet > 0.0) {
+        float ring = 0.0;
+        vec2 cellsz = vec2(26.0);
+        vec2 per = vec2(4096.0, 8192.0) / cellsz;
+        // The four cells nearest to the pixel; a ring stays within one cell
+        // of its centre.
+        vec2 base = floor(wp / cellsz - 0.5);
+        for (int j = 0; j < 4; j++) {
+            vec2 cell = base + vec2(float(j & 1), float(j >> 1));
+            float r1 = water_hash(cell, per);
+            if (r1 > 0.25 + 0.75 * u_wet) continue;
+            float r2 = water_hash(cell + 17.0, per);
+            float r3 = water_hash(cell + 41.0, per);
+            float t = fract(u_time * 0.9 + r1 * 7.0);
+            vec2 c0 = (cell + vec2(r2, r3)) * cellsz;
+            vec2 dd = wp - c0;
+            float rad = 1.5 + t * 12.0;
+            float e = length(dd) - rad;
+            // A bright crest with a darker trough just inside it.
+            ring += (exp(-e * e / 5.0) - 0.3 * exp(-(e + 3.0) * (e + 3.0) / 5.0)) * (1.0 - t) * (1.0 - t);
+        }
+        src += vec3(0.20, 0.22, 0.24) * clamp(ring, -0.5, 1.0) * (0.5 + 0.5 * day) * min(u_wet * 3.0, 1.0);
+    }
+    return src;
+}
+
+// Wind. Gusts are world-anchored noise blown along a slowly turning
+// direction; foliage sways inside its own silhouette, grass ripples, and in
+// dry weather a few dust motes drift outdoors.
+vec2 wind_dir() {
+    float a = 0.35 + 0.5 * sin(u_time * 0.013);
+    return vec2(cos(a), sin(a));
+}
+float wind_gust(vec2 wp) {
+    vec2 drift = wind_dir() * u_time * 55.0;
+    return fog_noise((wp - drift) / 256.0, 16.0);
+}
+// Horizontal sway (pixels) of foliage at world point wp, `tall` pixels above
+// its foot.
+float wind_sway(vec2 wp, float tall) {
+    float g = wind_gust(wp);
+    float body = sin(u_time * 1.6 + wp.x * 0.004 + wp.y * 0.002);
+    float flutter = sin(u_time * 7.3 + wp.x * 0.09 + wp.y * 0.05) * sin(u_time * 4.1 + wp.y * 0.07);
+    float bend = smoothstep(12.0, 150.0, tall) * (1.0 + 0.5 * smoothstep(150.0, 300.0, tall));
+    return bend * (0.4 + 1.6 * g) * (0.9 * body + 0.6 * flutter) * wind_dir().x;
+}
+vec3 wind_foliage(ivec2 p, ivec2 q, uint code, vec3 src) {
+    if (leaf_of(src) < 0.25) return src;
+    float tall = float(code & 0xFFFFu) - float(q.y);
+    if (tall < 12.0) return src;
+    vec2 pw = vec2(q) + u_weather.yz;
+    float dx = clamp(wind_sway(vec2(pw.x, pw.y * 2.0), tall), -3.0, 3.0);
+    int ix = int(floor(dx));
+    float f = dx - float(ix);
+    ivec2 a = p + ivec2(ix, 0);
+    ivec2 b = a + ivec2(1, 0);
+    // Only leaves of the same sprite move in: the silhouette stays put and
+    // branches, trunks and whatever stands behind do not smear.
+    if (code_at(a - u_rect.xy) != code || code_at(b - u_rect.xy) != code) return src;
+    vec3 ca = texelFetch(u_color, a, 0).rgb;
+    vec3 cb = texelFetch(u_color, b, 0).rgb;
+    if (leaf_of(ca) < 0.25 || leaf_of(cb) < 0.25) return src;
+    return mix(ca, cb, f);
+}
+// Dust motes: a few soft specks per cell, carried by the wind.
+// Dust: faint drifts of dust blown across the ground in gusts. Returns how
+// much of the scene they veil (0..1).
+float wind_dust(vec2 wp, float gust) {
+    vec2 m = wp - wind_dir() * u_time * 90.0;
+    float n = fog_noise(m / 128.0, 32.0) * 0.65 + fog_noise(m / 32.0, 128.0) * 0.35;
+    return smoothstep(0.5, 0.85, n) * gust;
+}
+
+// Sharp shadow of a character on the ground from a lamp: the straight line
+// from the ground point to the lamp is sampled by height, densely where
+// people are, and a character pixel whose foot depth matches blocks it.
+// Returns 0 (open) .. 1 (blocked).
+float critter_shadow(vec3 g, vec3 l, float j) {
+    float top = min(l.z - 4.0, 120.0);
+    if (top <= g.z + 8.0) return 0.0;
+    float hit = 0.0;
+    for (int k = 0; k < 12; k++) {
+        float z = g.z + 4.0 + (float(k) + j) * (top - g.z - 4.0) / 12.0;
+        vec3 s = mix(g, l, (z - g.z) / (l.z - g.z));
+        ivec2 sp = project(s);
+        uint c = code_at(sp);
+        if (c == NONE || cls_of(c) != 2u) continue;
+        vec3 o = world_at(sp);
+        hit = max(hit, 1.0 - smoothstep(5.0, 11.0, abs(o.y - s.y)));
+        if (hit >= 1.0) break;
+    }
+    return hit;
+}
+
+// Fire: a few embers rising from the flame and drifting with the wind.
+vec3 fire_embers(vec2 qf, vec2 flame, vec2 seed) {
+    vec3 c = vec3(0.0);
+    for (int j = 0; j < 5; j++) {
+        float h1 = fract(sin(dot(seed + float(j) * 7.13, vec2(12.9898, 78.233))) * 43758.5453);
+        float h2 = fract(h1 * 17.31 + 0.27);
+        float period = 1.8 + h1 * 1.4;
+        float t = fract(u_time / period + h2);
+        vec2 pos = flame + vec2((h1 - 0.5) * 12.0 + wind_dir().x * t * 28.0 + sin(t * 9.0 + h2 * 20.0) * 3.0,
+            -6.0 - t * (40.0 + h2 * 30.0));
+        vec2 d = qf - pos;
+        float fade = smoothstep(0.0, 0.1, t) * (1.0 - t) * (1.0 - t);
+        c += vec3(1.0, 0.6, 0.2) * exp(-dot(d, d) / 2.2) * fade * 1.4;
+    }
+    return c;
+}
+// Fire: a thin smoke plume above the flame, bent by the wind.
+float fire_smoke(vec2 qf, vec2 flame) {
+    vec2 v = qf - flame;
+    float up = -v.y;
+    if (up < 8.0 || up > 190.0) return 0.0;
+    float cx = wind_dir().x * up * 0.4 + sin(up * 0.05 - u_time * 1.3) * 4.0;
+    float width = 6.0 + up * 0.25;
+    float body = exp(-(v.x - cx) * (v.x - cx) / (width * width));
+    float along = smoothstep(8.0, 30.0, up) * (1.0 - smoothstep(90.0, 190.0, up));
+    vec2 pw = qf + u_weather.yz;
+    float n = fog_noise((pw + vec2(0.0, u_time * 28.0)) / 16.0, 256.0);
+    return body * along * (0.35 + 0.65 * n);
+}
+
+// How much a patch of ground looks like stone rather than grass or earth:
+// grey around this pixel. The game marks some paving at canal edges as
+// natural ground; by their look they still get the wet street's sheen.
+float paving_look(ivec2 p) {
+    float sat = 0.0;
+    for (int k = 0; k < 5; k++) {
+        ivec2 o = ivec2(k == 1 ? 6 : k == 2 ? -6 : 0, k == 3 ? 3 : k == 4 ? -3 : 0);
+        vec3 c = texelFetch(u_color, p + o, 0).rgb;
+        sat += (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) / max(max(c.r, max(c.g, c.b)), 0.05);
+    }
+    return 1.0 - smoothstep(0.12, 0.30, sat / 5.0);
+}
+
 float luma(ivec2 p) { return dot(texelFetch(u_color, p, 0).rgb, vec3(0.299, 0.587, 0.114)); }
 
 void main() {
+    g_ripple_grad = vec2(0.0);
+    g_water_grad = vec2(0.0);
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec3 src = texelFetch(u_color, p, 0).rgb;
     float stone = smoothstep(0.06, 0.32, dot(src, vec3(0.299, 0.587, 0.114)));
@@ -214,6 +473,17 @@ void main() {
     bool indoor = ((code >> 20) & 1u) != 0u;
     vec3 w = world_at(q);
     float jn = ign(gl_FragCoord.xy);
+
+    // Wind (ARCANUM_LIT25D_SKIP bit 256 turns it off).
+    vec2 wind_wp = vec2(q) + u_weather.yz;
+    wind_wp.y *= 2.0;
+    float gust = wind_gust(wind_wp);
+    if ((u_skip & 256) == 0 && !indoor) {
+        if (cls == 1u) {
+            src = wind_foliage(p, q, code, src);
+            leaf = leaf_of(src);
+        }
+    }
 
     float gx = 0.5 * (luma(p + ivec2(2, 0)) - luma(p - ivec2(2, 0)))
         + 0.25 * (luma(p + ivec2(2, 1)) - luma(p - ivec2(2, 1)) + luma(p + ivec2(2, -1)) - luma(p - ivec2(2, -1)));
@@ -258,11 +528,15 @@ void main() {
         bool calm = abs(gx) + abs(gy) < 0.035;
         water = (wb & 1u) != 0u || ((wb & 2u) != 0u && calm && src.g >= src.r * 0.95 && l < 0.42);
     }
+    if (water && (u_skip & 64) == 0) {
+        src = water_surface(p, q, code, src);
+    }
 
     // Rain: wet ground and walls go darker and a little richer.
     bool natural = ((code >> 23) & 1u) != 0u;
     // Only paving gets a mirror-like film of water; grass just darkens.
-    bool wet_floor = cls == 0u && !indoor && u_wet > 0.0 && !water && !natural;
+    float pave = natural ? (cls == 0u ? paving_look(p) : 0.0) : 1.0;
+    bool wet_floor = cls == 0u && !indoor && u_wet > 0.0 && !water && pave > 0.01;
     if (u_wet > 0.0 && !indoor && !water && (cls == 0u || cls == 3u || cls == 4u)) {
         float k = u_wet * (cls == 0u ? 1.0 : 0.5);
         float l = dot(src, vec3(0.299, 0.587, 0.114));
@@ -307,34 +581,63 @@ void main() {
             vec3 side = normalize(vec3(-d.y, d.x, 0.0) + 1e-4) * 7.0;
             sh = 0.5 * (trace(w, mix(w, lw + side * (jn - 0.5) * 2.0, 0.9), code, 16, jn)
                 + trace(w, mix(w, lw - side * (jn - 0.5) * 2.0, 0.9), code, 16, fract(jn + 0.5)));
+            // People get a crisp silhouette shadow from lamps (bit 512 off).
+            if (cls == 0u && (u_skip & 512) == 0) {
+                sh = min(sh, 1.0 - 0.85 * critter_shadow(w, lw, jn));
+            }
         }
         // Water hardly scatters lamp light; it mirrors it instead (below).
         acc += u_lcol[i].rgb * att * ndl * sh * (water ? 0.25 : 1.0);
         shade = max(shade, (1.0 - sh) * att * strength);
-        if (water) {
-            // Lamps mirrored in the water: a soft column towards the viewer,
-            // blurrier when the rain roughens the surface.
-            vec2 dd = vec2(q) - vec2(lp.x, lp.y);
-            float below = smoothstep(-4.0, 20.0, dd.y);
-            float wide = 90.0 + 160.0 * u_wet;
-            float mirror = exp(-dd.x * dd.x / wide - dd.y * dd.y / 16000.0) * below;
-            glow += u_lcol[i].rgb * mirror * 0.4 * (0.25 + 0.75 * max(u_night, u_wet));
-        } else if (cls == 0u && !indoor && !natural && (u_night > 0.0 || wet_floor)) {
+        // Water mirrors lamps in its own pass below (not limited to the
+        // light's radius).
+        if (!water && cls == 0u && !indoor && pave > 0.01 && (u_night > 0.0 || wet_floor)) {
             vec2 ls = vec2(lp.x, lp.y);
             vec2 dd = vec2(q) - ls;
             float below = smoothstep(-4.0, 10.0, dd.y);
             float streak = exp(-dd.x * dd.x / 60.0 - dd.y * dd.y / 3200.0) * below;
-            glow += u_lcol[i].rgb * streak * sh * 0.16 * u_night;
+            // The mirrored streak takes no shadow: the shadow is traced only
+            // where the lamp's light still shows, so beyond that it would
+            // switch off in a hard line; and a railing between ground and
+            // lamp does not hide the lamp's reflection.
+            glow += u_lcol[i].rgb * streak * 0.16 * u_night * pave;
             if (wet_floor) {
                 // A wet street mirrors lamps as long streaks towards the
                 // viewer, broken up by the cobbles and trembling with the rain.
                 float mirror = exp(-dd.x * dd.x / 260.0 - dd.y * dd.y / 9000.0) * below;
                 float pool = exp(-dot(dd, dd) / 3000.0);
                 float catchlight = 0.45 + 0.55 * stone;
-                glow += u_lcol[i].rgb * (mirror * 0.35 + pool * 0.12) * catchlight * sh * u_wet * (0.35 + 0.65 * u_night);
+                glow += u_lcol[i].rgb * (mirror * 0.35 + pool * 0.12 * mix(1.0, sh, smoothstep(0.02, 0.06, att * strength))) * catchlight * u_wet * (0.35 + 0.65 * u_night) * pave;
             }
         }
     }
+    if (water) {
+        // Lamps mirrored in the water: a column towards the viewer that the
+        // waves bend sideways and break into glints (ripple faces tilted
+        // towards the viewer catch the lamp), wider in the rain.
+        // Short horizontal dashes that shimmer, as on real water, swaying
+        // a few pixels with the ripples.
+        vec2 pw = vec2(q) + u_weather.yz;
+        vec2 wp = vec2(pw.x, pw.y * 2.0);
+        float sway = clamp(g_ripple_grad.x * 160.0 + g_water_grad.x * 40.0, -4.0, 4.0);
+        float fine = fog_noise(vec2(wp.x / 32.0 + u_time * 0.3, wp.y / 8.0 - u_time * 1.1), 128.0);
+        float glint = 0.2 + 1.6 * smoothstep(0.4, 0.75, fine);
+        if ((u_skip & 64) != 0) {
+            sway = 0.0;
+            glint = 1.0;
+        }
+        for (int i = 0; i < u_num_lights; i++) {
+            vec4 lp = u_lpos[i];
+            vec2 dd = vec2(q) - vec2(lp.x, lp.y);
+            dd.x += sway * smoothstep(0.0, 60.0, dd.y);
+            float wide = 90.0 + 160.0 * u_wet;
+            if (dd.x * dd.x > wide * 12.0) continue;
+            float below = smoothstep(-4.0, 20.0, dd.y);
+            float mirror = exp(-dd.x * dd.x / wide - dd.y * dd.y / 16000.0) * below;
+            glow += u_lcol[i].rgb * mirror * 0.4 * glint * (0.25 + 0.75 * max(u_night, u_wet));
+        }
+    }
+    float smoke = 0.0;
     for (int i = 0; i < u_num_lights; i++) {
         // Only lamps with a visible flame (alpha >= 1) glow in the air; the
         // game also has invisible light sources for mood.
@@ -344,6 +647,13 @@ void main() {
         vec2 dd = vec2(q) - flame;
         float r2 = dot(dd, dd);
         glow += u_lcol[i].rgb * (exp(-r2 / 260.0) * 0.35 + exp(-r2 / 2400.0) * 0.12) * (0.35 + 0.65 * u_night);
+        // Open flames (warm and flickering, not gas lamps) throw embers and,
+        // outdoors, a little smoke (ARCANUM_LIT25D_SKIP bit 1024 off).
+        bool fire = fract(u_lcol[i].a) > 0.05 && u_lcol[i].r > u_lcol[i].b + 0.15;
+        if (fire && (u_skip & 1024) == 0 && r2 < 160.0 * 160.0) {
+            glow += fire_embers(vec2(q), flame, floor(flame + u_weather.yz) * 0.01) * (0.5 + 0.5 * u_night);
+            if (!indoor || cls == 3u || cls == 4u) smoke = max(smoke, fire_smoke(vec2(q), flame));
+        }
         // In fog every lamp wears a wide halo.
         if (u_fog > 0.0 && (!indoor || cls == 3u || cls == 4u) && !(cls != 0u && ((code >> 21) & 1u) != 0u)) {
             glow += u_lcol[i].rgb * exp(-r2 / 16000.0) * 0.20 * u_fog * (0.4 + 0.6 * u_night);
@@ -395,7 +705,7 @@ void main() {
     }
     if (!indoor) outc *= u_grade.xyz;
     if (wet_floor) {
-        outc += vec3(0.035, 0.040, 0.050) * u_wet * stone * (1.0 - 0.7 * u_night) * (1.0 - ao);
+        outc += vec3(0.035, 0.040, 0.050) * u_wet * stone * (1.0 - 0.7 * u_night) * (1.0 - ao) * pave;
     }
     // Ground fog: drifting banks anchored to the world, thick at the ground
     // and thinning with height, so people and lamps stand out of it. Lamps
@@ -418,6 +728,17 @@ void main() {
         fogc += acc * 0.30 / (1.0 + dot(acc, vec3(0.333)) * 0.5);
         outc = mix(outc, fogc, amount);
     }
+    // Smoke veils what is behind it, lit by the scene's ambient light.
+    if (smoke > 0.0) {
+        vec3 smokec = vec3(0.62, 0.61, 0.60) * mix(1.0, 0.2, u_night) * u_grade.xyz;
+        outc = mix(outc, smokec, smoke * 0.5);
+    }
     outc += glow;
+    // Dust in dry weather, outdoors, faint at night.
+    if ((u_skip & 256) == 0 && !indoor && u_wet <= 0.0 && cls != 4u && u_weather.w > 0.0) {
+        float dust = wind_dust(wind_wp, smoothstep(0.4, 0.9, gust) * min(u_weather.w, 3.0));
+        vec3 dustc = vec3(0.80, 0.72, 0.58) * u_grade.xyz;
+        outc = mix(outc, dustc, dust * 0.07 * (1.0 - 0.8 * u_night) * (1.0 - u_fog));
+    }
     frag = vec4(min(outc, vec3(1.0)), 1.0);
 }

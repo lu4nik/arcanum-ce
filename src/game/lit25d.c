@@ -424,6 +424,7 @@ static bool lit25d_provide(TigLit25dFrame* frame)
         frame->grade[2] = (1.0f - 0.15f * golden) * (1.0f + 0.08f * night);
         frame->wet = weather_wetness();
         frame->fog = weather_fog();
+        frame->dust = weather_dust();
         weather_world_offset(-(float)LIT25D_MARGIN, -(float)LIT25D_MARGIN, &frame->world_x, &frame->world_y);
     }
 
@@ -527,6 +528,15 @@ static bool lit25d_provide(TigLit25dFrame* frame)
             l->b = (float)b / 255.0f;
             // Warm lights are flames (torches, candles, gas): they breathe.
             l->flicker = r > b + 40 ? 0.09f : 0.02f;
+            // A light someone carries (a miner's helmet lamp, a lantern) is
+            // no open fire: it breathes a little but throws no embers or
+            // smoke (the shader takes flicker > 0.05 for a fire).
+            if (light->obj != OBJ_HANDLE_NULL
+                && (obj_type_is_critter(obj_field_int32_get(light->obj, OBJ_F_TYPE))
+                    || obj_type_is_item(obj_field_int32_get(light->obj, OBJ_F_TYPE)))
+                && l->flicker > 0.04f) {
+                l->flicker = 0.04f;
+            }
 
             // Near-white lamps read as LEDs; nudge them towards gaslight.
             {

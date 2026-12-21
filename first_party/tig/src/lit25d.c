@@ -447,6 +447,40 @@ static void lit_upload(SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* tb, SDL_GPU
 // straight above the light's hot spot. Found close to the hot spot = the hot
 // spot is the flame, and the lamp stands ~55 px lower; found higher up = the
 // hot spot is the lamp's base. Only lamps with a visible flame get a halo.
+// What the flame search found for a lamp, remembered by the lamp's place in
+// the world: when the top of the lamp is scrolled off the screen the search
+// cannot see the flame, and guessing anew moved the light down onto the
+// ground (hard railing shadows, a light that jumps while scrolling).
+typedef struct LitLampMemo {
+    float wx;
+    float wy;
+    float z;
+    bool flame;
+    bool used;
+} LitLampMemo;
+
+#define LIT_LAMP_MEMOS 128
+
+static LitLampMemo lit_lamp_memos[LIT_LAMP_MEMOS];
+static int lit_lamp_memo_next;
+
+static float lit_wrap4096(float v)
+{
+    v = SDL_fmodf(v, 4096.0f);
+    return v < 0.0f ? v + 4096.0f : v;
+}
+
+static LitLampMemo* lit_lamp_memo_find(float wx, float wy)
+{
+    for (int i = 0; i < LIT_LAMP_MEMOS; i++) {
+        LitLampMemo* m = &lit_lamp_memos[i];
+        if (m->used && SDL_fabsf(m->wx - wx) < 3.0f && SDL_fabsf(m->wy - wy) < 3.0f) {
+            return m;
+        }
+    }
+    return NULL;
+}
+
 static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
 {
     for (int i = 0; i < lit_frame.num_lights && i < TIG_LIT25D_MAX_LIGHTS; i++) {
@@ -482,6 +516,32 @@ static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
         }
 
         bool flame = best > 0.72f;
+        float wx = lit_wrap4096(l->x + lit_frame.world_x);
+        float wy = lit_wrap4096(l->y + lit_frame.world_y);
+        LitLampMemo* memo = lit_lamp_memo_find(wx, wy);
+        if (sy - 90 < 0 && !flame) {
+            // The flame may be above the screen: trust what was seen before.
+            if (memo != NULL) {
+                flame = memo->flame;
+                best_k = (int)memo->z;
+            } else {
+                // Never seen whole: a lamp post's flame stands above the
+                // screen's top edge.
+                flame = true;
+                best_k = sy + 20 > 60 ? sy + 20 : 60;
+                if (best_k > 90) best_k = 90;
+            }
+        } else {
+            if (memo == NULL) {
+                memo = &lit_lamp_memos[lit_lamp_memo_next];
+                lit_lamp_memo_next = (lit_lamp_memo_next + 1) % LIT_LAMP_MEMOS;
+            }
+            memo->wx = wx;
+            memo->wy = wy;
+            memo->z = (float)best_k;
+            memo->flame = flame;
+            memo->used = true;
+        }
         if (flame && best_k >= 14) {
             l->z = (float)best_k;
         } else {
@@ -584,7 +644,7 @@ static void lit_fill_uniforms(void)
     u->weather[0] = lit_frame.fog;
     u->weather[1] = lit_frame.world_x;
     u->weather[2] = lit_frame.world_y;
-    u->weather[3] = 0.0f;
+    u->weather[3] = lit_frame.dust;
     for (int i = 0; i < n; i++) {
         const TigLit25dLight* l = &lit_frame.lights[i];
         u->lpos[i * 4 + 0] = l->x;
