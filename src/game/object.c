@@ -2388,18 +2388,45 @@ void object_set_offset(int64_t obj, int offset_x, int offset_y)
     }
 }
 
+// Whether two art ids draw with different palettes.
+static bool object_art_palette_differs(tig_art_id_t a, tig_art_id_t b)
+{
+    TigArtAnimData a_data;
+    TigArtAnimData b_data;
+
+    if (tig_art_anim_data(a, &a_data) != TIG_OK
+        || tig_art_anim_data(b, &b_data) != TIG_OK) {
+        return true;
+    }
+
+    return a_data.palette2 != b_data.palette2;
+}
+
 // 0x43EB30
 void object_set_current_aid(int64_t obj, tig_art_id_t aid)
 {
     TigRect dirty_rect;
     TigRect update_rect;
+    tig_art_id_t old_aid;
+    unsigned int render_flags;
 
     if ((obj_field_int32_get(obj, OBJ_F_FLAGS) & OF_DESTROYED) == 0) {
         object_get_rect(obj, 0x7, &dirty_rect);
+        old_aid = obj_field_int32_get(obj, OBJ_F_CURRENT_AID);
         obj_field_int32_set(obj, OBJ_F_CURRENT_AID, aid);
-        obj_field_int32_set(obj,
-            OBJ_F_RENDER_FLAGS,
-            obj_field_int32_get(obj, OBJ_F_RENDER_FLAGS) & ~ORF_08000000);
+        render_flags = obj_field_int32_get(obj, OBJ_F_RENDER_FLAGS) & ~ORF_08000000;
+
+        // FIX: The cached lit palette is built from the art's own palette.
+        // When new art (other armour, an opened sewer grate) brings another
+        // palette, rebuild it like `object_cycle_palette` does, instead of
+        // drawing the new art with the old colours.
+        if (old_aid != aid
+            && obj_field_ptr_get(obj, OBJ_F_RENDER_PALETTE) != NULL
+            && object_art_palette_differs(old_aid, aid)) {
+            render_flags &= ~(ORF_02000000 | ORF_01000000);
+        }
+
+        obj_field_int32_set(obj, OBJ_F_RENDER_FLAGS, render_flags);
         object_get_rect(obj, 0x7, &update_rect);
         tig_rect_union(&dirty_rect, &update_rect, &dirty_rect);
         object_iso_invalidate_rect(&dirty_rect);

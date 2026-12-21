@@ -6,6 +6,7 @@
 
 #include "game/ai.h"
 #include "game/anim.h"
+#include "game/anim_private.h"
 #include "game/animfx.h"
 #include "game/ci.h"
 #include "game/criticals.h"
@@ -1178,6 +1179,9 @@ bool combat_can_exit_combat_mode(int64_t obj)
     ObjectList npcs;
     ObjectNode* npc_node;
     int64_t combat_focus_obj;
+    AnimID anim_id;
+    AnimRunInfo* run_info;
+    int64_t target_obj;
 
     if (!combat_critter_is_combat_mode_active(obj)) {
         return true;
@@ -1187,8 +1191,19 @@ bool combat_can_exit_combat_mode(int64_t obj)
         return true;
     }
 
-    if (anim_is_current_goal_type(obj, AG_ATTEMPT_ATTACK, NULL)) {
-        return false;
+    // FIX: A pending attack used to block leaving combat mode even after its
+    // target had died (e.g. killed by a follower first).
+    if (anim_is_current_goal_type(obj, AG_ATTEMPT_ATTACK, &anim_id)) {
+        target_obj = OBJ_HANDLE_NULL;
+        if (anim_id_to_run_info(&anim_id, &run_info)) {
+            target_obj = run_info->goals[0].params[AGDATA_TARGET_OBJ].obj;
+        }
+
+        if (target_obj == OBJ_HANDLE_NULL
+            || !obj_handle_is_valid(target_obj)
+            || !critter_is_dead(target_obj)) {
+            return false;
+        }
     }
 
     object_list_all_followers(obj, &pcs);
@@ -1196,6 +1211,18 @@ bool combat_can_exit_combat_mode(int64_t obj)
 
     npc_node = npcs.head;
     while (npc_node != NULL && ret) {
+        // FIX: Our own followers never count as attackers, even with a stale
+        // fighting flag left over from an earlier fight.
+        for (pc_node = pcs.head; pc_node != NULL; pc_node = pc_node->next) {
+            if (pc_node->obj == npc_node->obj) {
+                break;
+            }
+        }
+        if (pc_node != NULL) {
+            npc_node = npc_node->next;
+            continue;
+        }
+
         combat_focus_obj = obj_field_handle_get(npc_node->obj, OBJ_F_NPC_COMBAT_FOCUS);
         if (combat_focus_obj == obj) {
             if (critter_is_active(npc_node->obj) && ai_is_fighting(npc_node->obj)) {
