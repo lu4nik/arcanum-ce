@@ -379,21 +379,12 @@ vec3 wind_foliage(ivec2 p, ivec2 q, uint code, vec3 src) {
     return mix(ca, cb, f);
 }
 // Dust motes: a few soft specks per cell, carried by the wind.
-vec3 wind_dust(vec2 wp, float gust) {
-    vec2 drift = wind_dir() * u_time * 38.0;
-    vec2 m = wp - drift;
-    vec2 cellsz = vec2(64.0, 64.0);
-    vec2 cell = floor(m / cellsz);
-    float r1 = water_hash(cell, vec2(64.0, 128.0));
-    if (r1 > 0.22 * gust) return vec3(0.0);
-    float r2 = water_hash(cell + 7.0, vec2(64.0, 128.0));
-    float r3 = water_hash(cell + 13.0, vec2(64.0, 128.0));
-    vec2 c0 = (cell + vec2(r2, r3)) * cellsz;
-    // Each mote bobs a little and fades in and out.
-    c0 += vec2(sin(u_time * 1.3 + r2 * 20.0), cos(u_time * 1.1 + r3 * 20.0) * 2.0) * 6.0;
-    float life = sin(u_time * 0.7 + r1 * 40.0) * 0.5 + 0.5;
-    vec2 d = (m - c0) * vec2(1.0, 0.5);
-    return vec3(0.75, 0.70, 0.60) * exp(-dot(d, d) / 1.4) * life;
+// Dust: faint drifts of dust blown across the ground in gusts. Returns how
+// much of the scene they veil (0..1).
+float wind_dust(vec2 wp, float gust) {
+    vec2 m = wp - wind_dir() * u_time * 90.0;
+    float n = fog_noise(m / 128.0, 32.0) * 0.65 + fog_noise(m / 32.0, 128.0) * 0.35;
+    return smoothstep(0.5, 0.85, n) * gust;
 }
 
 // Sharp shadow of a character on the ground from a lamp: the straight line
@@ -423,13 +414,13 @@ vec3 fire_embers(vec2 qf, vec2 flame, vec2 seed) {
     for (int j = 0; j < 5; j++) {
         float h1 = fract(sin(dot(seed + float(j) * 7.13, vec2(12.9898, 78.233))) * 43758.5453);
         float h2 = fract(h1 * 17.31 + 0.27);
-        float period = 1.4 + h1 * 1.2;
+        float period = 1.8 + h1 * 1.4;
         float t = fract(u_time / period + h2);
         vec2 pos = flame + vec2((h1 - 0.5) * 12.0 + wind_dir().x * t * 28.0 + sin(t * 9.0 + h2 * 20.0) * 3.0,
-            -6.0 - t * (55.0 + h2 * 40.0));
+            -6.0 - t * (40.0 + h2 * 30.0));
         vec2 d = qf - pos;
-        float fade = (1.0 - t) * (1.0 - t) * step(0.35, h2 + 0.3 * sin(u_time * 0.9 + h1 * 30.0));
-        c += vec3(1.0, 0.55, 0.15) * exp(-dot(d, d) / 1.3) * fade;
+        float fade = smoothstep(0.0, 0.1, t) * (1.0 - t) * (1.0 - t);
+        c += vec3(1.0, 0.6, 0.2) * exp(-dot(d, d) / 2.2) * fade * 1.4;
     }
     return c;
 }
@@ -437,11 +428,11 @@ vec3 fire_embers(vec2 qf, vec2 flame, vec2 seed) {
 float fire_smoke(vec2 qf, vec2 flame) {
     vec2 v = qf - flame;
     float up = -v.y;
-    if (up < 8.0 || up > 140.0) return 0.0;
+    if (up < 8.0 || up > 190.0) return 0.0;
     float cx = wind_dir().x * up * 0.4 + sin(up * 0.05 - u_time * 1.3) * 4.0;
-    float width = 5.0 + up * 0.2;
+    float width = 6.0 + up * 0.25;
     float body = exp(-(v.x - cx) * (v.x - cx) / (width * width));
-    float along = smoothstep(8.0, 30.0, up) * (1.0 - smoothstep(70.0, 140.0, up));
+    float along = smoothstep(8.0, 30.0, up) * (1.0 - smoothstep(90.0, 190.0, up));
     vec2 pw = qf + u_weather.yz;
     float n = fog_noise((pw + vec2(0.0, u_time * 28.0)) / 16.0, 256.0);
     return body * along * (0.35 + 0.65 * n);
@@ -721,13 +712,15 @@ void main() {
     }
     // Smoke veils what is behind it, lit by the scene's ambient light.
     if (smoke > 0.0) {
-        vec3 smokec = vec3(0.42, 0.40, 0.38) * mix(1.0, 0.25, u_night) * u_grade.xyz;
-        outc = mix(outc, smokec, smoke * 0.28);
+        vec3 smokec = vec3(0.62, 0.61, 0.60) * mix(1.0, 0.2, u_night) * u_grade.xyz;
+        outc = mix(outc, smokec, smoke * 0.5);
     }
     outc += glow;
     // Dust in dry weather, outdoors, faint at night.
     if ((u_skip & 256) == 0 && !indoor && u_wet <= 0.0 && cls != 4u && u_weather.w > 0.0) {
-        outc += wind_dust(wind_wp, min(gust * u_weather.w, 3.0)) * 0.22 * (1.0 - 0.8 * u_night) * (1.0 - u_fog);
+        float dust = wind_dust(wind_wp, smoothstep(0.4, 0.9, gust) * min(u_weather.w, 3.0));
+        vec3 dustc = vec3(0.80, 0.72, 0.58) * u_grade.xyz;
+        outc = mix(outc, dustc, dust * 0.07 * (1.0 - 0.8 * u_night) * (1.0 - u_fog));
     }
     frag = vec4(min(outc, vec3(1.0)), 1.0);
 }
