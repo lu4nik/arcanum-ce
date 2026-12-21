@@ -478,17 +478,6 @@ void main() {
         if (cls == 1u) {
             src = wind_foliage(p, q, code, src);
             leaf = leaf_of(src);
-        } else if (cls == 0u && ((code >> 21) & 3u) == 0u) {
-            // Grass on the ground ripples as the gusts run over it.
-            float grass = leaf_of(src);
-            if (grass > 0.0) {
-                // Only where a gust passes, so it reads as patches running
-                // over the field, not as stripes.
-                float wave = sin(dot(wind_wp, wind_dir()) * 0.09 - u_time * 3.2
-                    + 2.0 * fog_noise(wind_wp / 64.0, 64.0));
-                float gusting = smoothstep(0.45, 0.85, gust);
-                src *= 1.0 + grass * 0.07 * gusting * wave;
-            }
         }
     }
 
