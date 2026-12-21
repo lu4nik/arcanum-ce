@@ -53,6 +53,7 @@ static int schematic_ui_current_id(void);
 static void schematic_ui_parse_items(const char* str, int* items);
 static void schematic_ui_redraw(void);
 static void schematic_ui_draw_component(int ingr, SchematicInfo* schematic_info, bool* a3, bool* a4);
+static int64_t schematic_ui_find_ingredient(int64_t parent_obj, int64_t proto_obj);
 
 /**
  * 0x5CA818
@@ -1241,7 +1242,7 @@ void schematic_ui_draw_component(int ingr, SchematicInfo* schematic_info, bool* 
     if (ingr == 0) {
         for (index = 0; index < 3; index++) {
             item_obj = sub_4685A0(schematic_info->item1[index]);
-            if (sub_462540(schematic_ui_primary_obj, item_obj, 0x7) != OBJ_HANDLE_NULL) {
+            if (schematic_ui_find_ingredient(schematic_ui_primary_obj, item_obj) != OBJ_HANDLE_NULL) {
                 break;
             }
         }
@@ -1257,7 +1258,7 @@ void schematic_ui_draw_component(int ingr, SchematicInfo* schematic_info, bool* 
     } else {
         for (index = 0; index < 3; index++) {
             item_obj = sub_4685A0(schematic_info->item2[index]);
-            if (sub_462540(schematic_ui_primary_obj, item_obj, 0x7) != OBJ_HANDLE_NULL) {
+            if (schematic_ui_find_ingredient(schematic_ui_primary_obj, item_obj) != OBJ_HANDLE_NULL) {
                 break;
             }
         }
@@ -1407,6 +1408,23 @@ void schematic_ui_draw_component(int ingr, SchematicInfo* schematic_info, bool* 
     }
 }
 
+// FIX: An empty ammo stack (0 rounds) was accepted as a component. Its
+// transfer then failed silently, while the other component was still used
+// up and the product was still made (seen as free crafting).
+static int64_t schematic_ui_find_ingredient(int64_t parent_obj, int64_t proto_obj)
+{
+    int64_t obj;
+
+    obj = sub_462540(parent_obj, proto_obj, 0x7);
+    if (obj != OBJ_HANDLE_NULL
+        && obj_field_int32_get(obj, OBJ_F_TYPE) == OBJ_TYPE_AMMO
+        && obj_field_int32_get(obj, OBJ_F_AMMO_QUANTITY) <= 0) {
+        return OBJ_HANDLE_NULL;
+    }
+
+    return obj;
+}
+
 /**
  * Processes a schematic combination.
  *
@@ -1436,7 +1454,7 @@ bool schematic_ui_process(int schematic, int64_t primary_obj, int64_t secondary_
     // Find available item for component 1.
     for (ingridient1 = 0; ingridient1 < 3; ingridient1++) {
         obj = sub_4685A0(info.item1[ingridient1]);
-        ingridient1_obj = sub_462540(primary_obj, obj, 0x7);
+        ingridient1_obj = schematic_ui_find_ingredient(primary_obj, obj);
         if (ingridient1_obj != OBJ_HANDLE_NULL) {
             break;
         }
@@ -1448,7 +1466,7 @@ bool schematic_ui_process(int schematic, int64_t primary_obj, int64_t secondary_
     // Find available item for component 2.
     for (ingridient2 = 0; ingridient2 < 3; ingridient2++) {
         obj = sub_4685A0(info.item2[ingridient2]);
-        ingridient2_obj = sub_462540(primary_obj, obj, 0x7);
+        ingridient2_obj = schematic_ui_find_ingredient(primary_obj, obj);
         if (ingridient2_obj != OBJ_HANDLE_NULL) {
             break;
         }
@@ -1461,6 +1479,14 @@ bool schematic_ui_process(int schematic, int64_t primary_obj, int64_t secondary_
         prod = info.prod[ingridient1];
     } else {
         prod = info.prod[ingridient2];
+    }
+
+    // FIX: Both components can be the same ammo stack; it then has to hold
+    // one unit for each, or the product came for free.
+    if (ingridient1_obj == ingridient2_obj
+        && obj_field_int32_get(ingridient1_obj, OBJ_F_TYPE) == OBJ_TYPE_AMMO
+        && obj_field_int32_get(ingridient1_obj, OBJ_F_AMMO_QUANTITY) < 2) {
+        return false;
     }
 
     loc = obj_field_int64_get(primary_obj, OBJ_F_LOCATION);
