@@ -29,6 +29,8 @@
 
 #define WEATHER_MAX_DROPS 4000
 #define WEATHER_SPLASH_TIME 0.12f
+// A snowflake stays on the ground this long, fading.
+#define WEATHER_SNOW_LIE_TIME 0.8f
 
 typedef struct WeatherDrop {
     double gx; // ground point, world pixels
@@ -37,7 +39,8 @@ typedef struct WeatherDrop {
     float speed; // pixels per second
     float length;
     int alpha; // 0..256
-    float splash; // > 0 while splashing (seconds left)
+    float splash; // > 0 while splashing (seconds left); snow: lying
+    float phase; // snow: sway phase
     bool visible;
 } WeatherDrop;
 
@@ -134,11 +137,12 @@ typedef struct WeatherClimate {
     float rain; // multiplies the rain forecast; 0 = never rains
     float fog; // chance of a foggy morning
     float dust;
+    bool snow; // falls as snow
 } WeatherClimate;
 
 static WeatherClimate weather_climate(void)
 {
-    WeatherClimate c = { 1.0f, 0.33f, 1.0f };
+    WeatherClimate c = { 1.0f, 0.33f, 1.0f, false };
     int64_t pc_obj = player_get_local_pc_obj();
     if (pc_obj == OBJ_HANDLE_NULL) {
         return c;
@@ -152,8 +156,10 @@ static WeatherClimate weather_climate(void)
     switch (sub_4E8DC0(tid)) {
     case TERRAIN_TYPE_SNOW_PLAINS:
     case TERRAIN_TYPE_SNOWY_MOUNTAINS:
-        c.rain = 0.0f;
+        // It snows instead, a little more often than it rains elsewhere.
+        c.rain = 1.2f;
         c.dust = 0.0f;
+        c.snow = true;
         break;
     case TERRAIN_TYPE_DESERT:
     case TERRAIN_TYPE_DESERT_ISLAND:
@@ -184,7 +190,9 @@ static WeatherClimate weather_climate(void)
     return c;
 }
 
-static WeatherClimate weather_here = { 1.0f, 0.33f, 1.0f };
+static WeatherClimate weather_here = { 1.0f, 0.33f, 1.0f, false };
+// What the drops on screen are: snowflakes or raindrops.
+static bool weather_drops_snow;
 
 static int weather_get_mode(void)
 {
@@ -205,7 +213,7 @@ static float weather_target(void)
         return rain > 1.0f ? 1.0f : rain;
     }
     case 2:
-        // "Always raining", wherever the climate has rain at all.
+        // "Always raining" (or snowing), wherever the climate has any.
         return weather_here.rain > 0.0f ? 1.0f : 0.0f;
     default:
         return 0.0f;
@@ -306,6 +314,16 @@ static void weather_spawn(WeatherDrop* drop, double ox, double oy, int width, in
     drop->length = 10.0f + near * 16.0f;
     drop->alpha = 60 + (int)(near * 70.0f);
     drop->splash = 0.0f;
+    drop->phase = weather_rand() * 6.2831853f;
+    if (weather_drops_snow) {
+        // Flakes drift down slowly; near ones are bigger and brighter.
+        drop->speed = 40.0f + near * 70.0f;
+        drop->length = near > 0.85f ? 3.0f : (near > 0.45f ? 2.0f : 1.0f);
+        drop->alpha = 120 + (int)(near * 110.0f);
+        if (initial) {
+            drop->height = weather_rand() * top;
+        }
+    }
     drop->visible = weather_outdoor((int64_t)sx, (int64_t)sy);
 }
 
@@ -375,7 +393,8 @@ static bool weather_query(int width, int height)
     }
 
     // The ground soaks in ~20 s of real rain and dries over a few minutes.
-    if (weather_intensity > 0.1f) {
+    // Snow does not wet it.
+    if (weather_intensity > 0.1f && !weather_here.snow) {
         weather_wet += dt * 0.05f * weather_intensity;
     } else {
         weather_wet -= dt * 0.006f;
@@ -387,12 +406,12 @@ static bool weather_query(int width, int height)
     }
 
     // Clouds come before the rain; steps of 10 keep ambient redraws rare.
-    float cloud = weather_intensity * 1.4f;
+    float cloud = weather_intensity * (weather_here.snow ? 0.5f : 1.4f);
     if (cloud < weather_fog_amount * 0.5f) {
         cloud = weather_fog_amount * 0.5f;
     }
     weather_set_dim(((int)((cloud > 1.0f ? 1.0f : cloud) * 10.0f + 0.5f)) * 10);
-    weather_sound_update(weather_intensity);
+    weather_sound_update(weather_here.snow ? 0.0f : weather_intensity);
 
     if (weather_intensity < 0.02f) {
         weather_num_drops = 0;
@@ -401,6 +420,59 @@ static bool weather_query(int width, int height)
     }
 
     return true;
+}
+
+// One snowflake: falls slowly, swaying, and lies on the ground for a moment.
+static void weather_draw_flake(WeatherDrop* drop, uint32_t* pixels, int pitch, int gx, int gy, float dt, double ox, double oy, int view_w, int view_h, int clip_x0, int clip_y0, int clip_x1, int clip_y1, uint32_t r, uint32_t g, uint32_t b)
+{
+    int a = drop->alpha;
+
+    if (drop->splash > 0.0f) {
+        drop->splash -= dt;
+        if (drop->splash <= 0.0f) {
+            weather_spawn(drop, ox, oy, view_w, view_h, false);
+            return;
+        }
+        a = (int)((float)a * drop->splash / WEATHER_SNOW_LIE_TIME * 0.6f);
+    } else {
+        drop->height -= drop->speed * dt;
+        drop->phase += dt * (1.1f + drop->speed * 0.01f);
+        if (drop->height <= 0.0f) {
+            drop->height = 0.0f;
+            drop->splash = WEATHER_SNOW_LIE_TIME;
+        }
+    }
+
+    if (!drop->visible) {
+        return;
+    }
+
+    // Sway and the wind's drift grow with the height above the ground.
+    float sway = sinf(drop->phase) * (2.0f + drop->height * 0.03f);
+    int px = gx + (int)(sway + weather_slant * 2.0f * drop->height);
+    int py = gy - (int)drop->height;
+    int size = (int)drop->length;
+
+    for (int dy = 0; dy < size; dy++) {
+        for (int dx = 0; dx < size; dx++) {
+            int x = px + dx;
+            int y = py + dy;
+            if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1) {
+                weather_blend(&pixels[y * pitch + x], r, g, b, a);
+            }
+        }
+    }
+    // A soft rim on the big flakes.
+    if (size > 1) {
+        static const int rim[4][2] = { { -1, 0 }, { 2, 1 }, { 0, -1 }, { 1, 2 } };
+        for (int k = 0; k < 4; k++) {
+            int x = px + rim[k][0];
+            int y = py + rim[k][1];
+            if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1) {
+                weather_blend(&pixels[y * pitch + x], r, g, b, a / 3);
+            }
+        }
+    }
 }
 
 static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height)
@@ -435,7 +507,12 @@ static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height)
     double oy;
     weather_origin(&ox, &oy);
 
-    int wanted = (int)((float)view_w * (float)view_h / 700.0f * weather_intensity);
+    if (weather_drops_snow != weather_here.snow) {
+        weather_drops_snow = weather_here.snow;
+        weather_num_drops = 0;
+    }
+
+    int wanted = (int)((float)view_w * (float)view_h / (weather_drops_snow ? 450.0f : 700.0f) * weather_intensity);
     if (wanted > WEATHER_MAX_DROPS) {
         wanted = WEATHER_MAX_DROPS;
     }
@@ -448,9 +525,10 @@ static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height)
 
     // Drops pick up the outdoor light, so night rain is dark.
     tig_color_t ambient = light_get_outdoor_color();
-    uint32_t rr = (uint32_t)(205 * tig_color_get_red(ambient) / 255);
-    uint32_t rg = (uint32_t)(215 * tig_color_get_green(ambient) / 255);
-    uint32_t rb = (uint32_t)(230 * tig_color_get_blue(ambient) / 255);
+    // Snow is whiter than rain.
+    uint32_t rr = (uint32_t)((weather_drops_snow ? 245 : 205) * tig_color_get_red(ambient) / 255);
+    uint32_t rg = (uint32_t)((weather_drops_snow ? 248 : 215) * tig_color_get_green(ambient) / 255);
+    uint32_t rb = (uint32_t)((weather_drops_snow ? 255 : 230) * tig_color_get_blue(ambient) / 255);
 
     for (int index = 0; index < weather_num_drops; index++) {
         WeatherDrop* drop = &(weather_drops[index]);
@@ -460,6 +538,11 @@ static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height)
         // Scrolled out of view: start again somewhere on screen.
         if (sx < -96.0 || sx > (double)(view_w + 96) || sy < -32.0 || sy > (double)view_h * 1.7) {
             weather_spawn(drop, ox, oy, view_w, view_h, true);
+            continue;
+        }
+
+        if (weather_drops_snow) {
+            weather_draw_flake(drop, pixels, pitch, view_x + (int)sx, view_y + (int)sy, dt, ox, oy, view_w, view_h, clip_x0, clip_y0, clip_x1, clip_y1, rr, rg, rb);
             continue;
         }
 
