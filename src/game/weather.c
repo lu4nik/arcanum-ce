@@ -10,6 +10,7 @@
 #include "game/gamelib.h"
 #include "game/highres_config.h"
 #include "game/light.h"
+#include "game/lit25d.h"
 #include "game/location.h"
 #include "game/map.h"
 #include "game/obj.h"
@@ -194,7 +195,7 @@ static WeatherClimate weather_here = { 1.0f, 0.33f, 1.0f, false };
 // What the drops on screen are: snowflakes or raindrops.
 static bool weather_drops_snow;
 
-static int weather_get_mode(void)
+static int weather_config_mode(void)
 {
     if (weather_mode < 0) {
         // ARCANUM_WEATHER (0-3) overrides the config for test runs, like
@@ -203,6 +204,13 @@ static int weather_get_mode(void)
         weather_mode = env != NULL ? SDL_atoi(env) % 4 : highres_config_get()->weather;
     }
     return weather_mode;
+}
+
+// Weather is part of the 2.5D lighting: with the "2.5D Lighting" option off
+// there is no rain, snow, fog, wet ground, weather dimming or rain sound.
+static int weather_get_mode(void)
+{
+    return lit25d_enabled() ? weather_config_mode() : 0;
 }
 
 static float weather_target(void)
@@ -632,7 +640,7 @@ void weather_cycle(void)
 {
     static const char* names[] = { "off", "changing", "rain", "fog" };
 
-    weather_mode = (weather_get_mode() + 1) % 4;
+    weather_mode = (weather_config_mode() + 1) % 4;
     highres_config_save_int("Weather", weather_mode);
     tig_debug_printf("Weather: %s\n", names[weather_mode]);
 }
