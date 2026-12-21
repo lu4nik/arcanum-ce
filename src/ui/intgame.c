@@ -6760,6 +6760,45 @@ void sub_554640(int a1, int a2, TigRect* rect, int value)
     }
 }
 
+// The chance shown for an attack is the chance that the blow lands: the
+// attack roll succeeds (it can never beat 100%) and the target then fails its
+// own Dodge roll, which the vanilla figure left out.
+static int intgame_chance_after_dodge(int64_t target_obj, int hit)
+{
+    SkillInvocation dodge_invocation;
+    int dodge;
+
+    if (hit > 100) {
+        hit = 100;
+    }
+
+    if (target_obj == OBJ_HANDLE_NULL
+        || !obj_type_is_critter(obj_field_int32_get(target_obj, OBJ_F_TYPE))) {
+        return hit;
+    }
+
+    // Same cases in which the dodge roll fails outright.
+    if (critter_is_unconscious(target_obj)
+        || (obj_field_int32_get(target_obj, OBJ_F_SPELL_FLAGS) & OSF_STONED) != 0
+        || (obj_field_int32_get(target_obj, OBJ_F_CRITTER_FLAGS) & (OCF_PARALYZED | OCF_STUNNED)) != 0) {
+        return hit;
+    }
+
+    skill_invocation_init(&dodge_invocation);
+    sub_4440E0(target_obj, &(dodge_invocation.source));
+    dodge_invocation.skill = SKILL_DODGE;
+
+    dodge = basic_skill_effectiveness(target_obj, BASIC_SKILL_DODGE, OBJ_HANDLE_NULL)
+        - skill_invocation_difficulty(&dodge_invocation);
+    if (dodge < 0) {
+        dodge = 0;
+    } else if (dodge > 100) {
+        dodge = 100;
+    }
+
+    return hit * (100 - dodge) / 100;
+}
+
 // 0x554830
 void sub_554830(int64_t a1, int64_t a2)
 {
@@ -6812,6 +6851,8 @@ void sub_554830(int64_t a1, int64_t a2)
     if (effectiveness < 0 || (skill_invocation.flags & (SKILL_INVOCATION_BLOCKED_SHOT | SKILL_INVOCATION_PENALTY_RANGE)) != 0) {
         effectiveness = 0;
     }
+
+    effectiveness = intgame_chance_after_dodge(a2, effectiveness);
 
     if ((skill_invocation.flags & SKILL_INVOCATION_PENALTY_MASK) != 0) {
         rect.x = 215;
