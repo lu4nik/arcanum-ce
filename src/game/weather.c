@@ -127,7 +127,10 @@ static float weather_forecast(void)
 static int weather_get_mode(void)
 {
     if (weather_mode < 0) {
-        weather_mode = highres_config_get()->weather;
+        // ARCANUM_WEATHER (0-3) overrides the config for test runs, like
+        // ARCANUM_LIT25D; it is not saved.
+        const char* env = SDL_getenv("ARCANUM_WEATHER");
+        weather_mode = env != NULL ? SDL_atoi(env) % 4 : highres_config_get()->weather;
     }
     return weather_mode;
 }

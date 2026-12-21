@@ -194,6 +194,150 @@ float fog_noise(vec2 p, float period) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// Moving water. The view's world offset comes mod 4096, so every wave has a
+// whole number of wavelengths in 4096 pixels (world y counts double: the
+// iso view halves it) and the pattern stays seamless when the offset wraps.
+const float TAU = 6.2831853;
+float g_wave_h;
+vec2 g_ripple_grad;
+vec2 water_waves(vec2 wp) {
+    // (cycles per 4096 px in x, in y, speed, amplitude)
+    // Swells first, ripples after; the ripples come in patches (gusts), so
+    // the surface does not read as one regular pattern.
+    const vec4 W[7] = vec4[7](
+        vec4(11.0, 7.0, 0.55, 1.00),
+        vec4(-8.0, 13.0, 0.43, 0.80),
+        vec4(5.0, -17.0, 0.37, 0.55),
+        vec4(37.0, -21.0, 1.30, 0.30),
+        vec4(-29.0, -41.0, 1.70, 0.25),
+        vec4(67.0, 53.0, 2.40, 0.12),
+        vec4(-83.0, 31.0, 2.90, 0.10));
+    vec2 grad = vec2(0.0);
+    vec2 ripple = vec2(0.0);
+    float h = 0.0;
+    float gust = 0.35 + 0.65 * fog_noise((wp + vec2(u_time * 9.0, u_time * 4.0)) / 256.0, 16.0);
+    for (int i = 0; i < 7; i++) {
+        vec2 k = W[i].xy * (TAU / 4096.0);
+        float ph = dot(k, wp) - u_time * W[i].z;
+        float a = W[i].w * (i < 3 ? 1.0 : gust);
+        h += a * sin(ph);
+        vec2 g = a * cos(ph) * k;
+        grad += g;
+        if (i >= 3) ripple += g;
+    }
+    g_wave_h = h;
+    g_ripple_grad = ripple;
+    return grad;
+}
+float water_hash(vec2 c, vec2 period) {
+    c = mod(c, period);
+    return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453);
+}
+// Water pixel on a shore tile: the same test as in main().
+bool water_look(vec3 c) {
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    return c.g >= c.r * 0.95 && l < 0.42;
+}
+bool water_code(uint c) {
+    return c != NONE && cls_of(c) == 0u && ((c >> 20) & 1u) == 0u && ((c >> 21) & 3u) != 0u;
+}
+// Is the G-buffer pixel q land (for the shore)? Off-screen counts as water.
+bool land_at(ivec2 q) {
+    uint c = code_at(q);
+    if (c == NONE || cls_of(c) != 0u) return false;
+    uint wb = (c >> 21) & 3u;
+    if ((wb & 1u) != 0u) return false;
+    if (wb == 0u) return true;
+    return !water_look(texelFetch(u_color, q + u_rect.xy, 0).rgb);
+}
+vec3 water_fetch(vec2 sp) {
+    ivec2 i0 = ivec2(floor(sp));
+    vec2 f = sp - vec2(i0);
+    vec3 a = texelFetch(u_color, i0, 0).rgb;
+    vec3 b = texelFetch(u_color, i0 + ivec2(1, 0), 0).rgb;
+    vec3 c = texelFetch(u_color, i0 + ivec2(0, 1), 0).rgb;
+    vec3 d = texelFetch(u_color, i0 + ivec2(1, 1), 0).rgb;
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// The painted water, moved: samples shift with the waves (only from other
+// water of the same tile kind), the wave slope adds light and shade, and
+// crests run up to the shore with a little foam; rain rings in the rain.
+vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
+    vec2 pw = vec2(q) + u_weather.yz;
+    vec2 wp = vec2(pw.x, pw.y * 2.0);
+    vec2 grad = water_waves(wp);
+    float h = g_wave_h;
+    // Back to screen space: world y is half as tall on screen.
+    vec2 d = vec2(grad.x, grad.y * 2.0) * 120.0;
+    d = clamp(d, vec2(-2.5), vec2(2.5));
+    ivec2 qs = q + ivec2(floor(d + 0.5));
+    uint cs = code_at(qs);
+    bool whole = ((code >> 21) & 1u) != 0u;
+    if (cs == code || (whole && water_code(cs) && ((cs >> 21) & 1u) != 0u)) {
+        vec3 moved = water_fetch(vec2(p) + d);
+        if (whole || water_look(moved)) src = moved;
+    }
+    float l = dot(src, vec3(0.299, 0.587, 0.114));
+    // Slope towards the light (from the upper left) brightens, away darkens.
+    // Mostly the ripples catch the light; the long swells only a little.
+    vec2 lit = g_ripple_grad + (grad - g_ripple_grad) * 0.25;
+    float slope = dot(lit, vec2(-0.55, -0.83)) * 140.0;
+    float day = max(u_sun * (1.0 - u_night), 0.25);
+    src *= 1.0 + 0.02 * h;
+    src += vec3(0.55, 0.62, 0.68) * clamp(slope, -0.5, 0.8) * 0.05 * day * (0.6 + l);
+
+    // Shore: the distance to land, from a few probes around the pixel.
+    if ((u_skip & 128) == 0) {
+        float dist = 60.0;
+        const float R[4] = float[4](7.0, 15.0, 27.0, 42.0);
+        for (int r = 0; r < 4 && dist > 59.0; r++) {
+            for (int k = 0; k < 8; k++) {
+                float a = float(k) * 0.7853982 + float(r) * 0.39;
+                ivec2 o = ivec2(floor(vec2(cos(a), sin(a) * 0.5) * R[r] + 0.5));
+                if (land_at(q + o)) { dist = R[r]; break; }
+            }
+        }
+        if (dist < 59.0) {
+            float near = 1.0 - smoothstep(10.0, 50.0, dist);
+            // Phase grows with the distance, so crests travel to the shore.
+            float jit = 3.0 * sin(wp.x * 0.021 + wp.y * 0.013);
+            float c = sin((dist + jit) * (TAU / 22.0) + u_time * 1.7 + h * 0.6);
+            float crest = smoothstep(0.55, 1.0, c) * near;
+            src += vec3(0.05, 0.06, 0.06) * crest * (0.4 + 0.6 * day);
+            // Foam only on short bits of a crest, right at the shore.
+            float bit = smoothstep(0.55, 0.8, fog_noise((wp + vec2(0.0, u_time * 3.0)) / 32.0, 128.0));
+            float foam = smoothstep(0.8, 1.0, c) * (1.0 - smoothstep(4.0, 18.0, dist)) * bit;
+            src = mix(src, vec3(0.78, 0.82, 0.84) * (0.35 + 0.65 * day), foam * 0.18);
+        }
+    }
+
+    // Rain: rings spreading from where the drops hit.
+    if (u_wet > 0.0) {
+        float ring = 0.0;
+        vec2 cellsz = vec2(26.0);
+        vec2 per = vec2(4096.0, 8192.0) / cellsz;
+        // The four cells nearest to the pixel; a ring stays within one cell
+        // of its centre.
+        vec2 base = floor(wp / cellsz - 0.5);
+        for (int j = 0; j < 4; j++) {
+            vec2 cell = base + vec2(float(j & 1), float(j >> 1));
+            float r1 = water_hash(cell, per);
+            if (r1 > 0.25 + 0.75 * u_wet) continue;
+            float r2 = water_hash(cell + 17.0, per);
+            float r3 = water_hash(cell + 41.0, per);
+            float t = fract(u_time * 0.9 + r1 * 7.0);
+            vec2 c0 = (cell + vec2(r2, r3)) * cellsz;
+            vec2 dd = wp - c0;
+            float rad = 1.5 + t * 12.0;
+            float e = length(dd) - rad;
+            // A bright crest with a darker trough just inside it.
+            ring += (exp(-e * e / 5.0) - 0.3 * exp(-(e + 3.0) * (e + 3.0) / 5.0)) * (1.0 - t) * (1.0 - t);
+        }
+        src += vec3(0.20, 0.22, 0.24) * clamp(ring, -0.5, 1.0) * (0.5 + 0.5 * day) * min(u_wet * 3.0, 1.0);
+    }
+    return src;
+}
+
 float luma(ivec2 p) { return dot(texelFetch(u_color, p, 0).rgb, vec3(0.299, 0.587, 0.114)); }
 
 void main() {
@@ -257,6 +401,9 @@ void main() {
         float l = dot(src, vec3(0.299, 0.587, 0.114));
         bool calm = abs(gx) + abs(gy) < 0.035;
         water = (wb & 1u) != 0u || ((wb & 2u) != 0u && calm && src.g >= src.r * 0.95 && l < 0.42);
+    }
+    if (water && (u_skip & 64) == 0) {
+        src = water_surface(p, q, code, src);
     }
 
     // Rain: wet ground and walls go darker and a little richer.
