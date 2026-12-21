@@ -257,6 +257,8 @@ static bool AGupdateAnimAttack(AnimRunInfo* run_info);
 static bool sub_432CF0(int64_t critter_obj);
 static bool sub_432D50(AnimRunInfo* run_info);
 static bool sub_433270(AnimRunInfo* run_info);
+static bool anim_throw_item_charge(AnimRunInfo* run_info);
+static void anim_throw_item_return(int64_t obj, int64_t item_obj);
 static bool anim_attempt_move_charge(AnimRunInfo* run_info);
 static bool sub_4339A0(int64_t obj);
 static int sub_437990(int64_t obj, tig_art_id_t art_id, int speed);
@@ -1227,7 +1229,7 @@ static AnimGoalNode anim_goal_node_throw_item = {
         /*  6 */ { sub_42CAA0, { AGDATA_SELF_OBJ, AGDATA_ANIM_ID }, -1, 0x10000000, -2, 7, 0 },
         /*  7 */ { sub_42AB90, { AGDATA_SELF_OBJ, AGDATA_SCRATCH_OBJ }, 5, 8, 0, 0x10000000, -2 },
         /*  8 */ { sub_42BD40, { AGDATA_SELF_OBJ, -1 }, 0, 9, 0, 9, 0 },
-        /*  9 */ { sub_433270, { AGDATA_SELF_OBJ, -1 }, 1, 0x90000000, 0, 0x90000000, 0 },
+        /*  9 */ { anim_throw_item_charge, { AGDATA_SELF_OBJ, -1 }, 1, 0x90000000, 0, 0x90000000, 0 },
         /* 10 */ { 0 },
         /* 11 */ { 0 },
         /* 12 */ { 0 },
@@ -8227,8 +8229,6 @@ bool sub_42B440(AnimRunInfo* run_info)
     int64_t obj;
     int obj_type;
     tig_art_id_t art_id;
-    int64_t item_obj;
-    int inventory_location;
 
     if (map_is_clearing_objects()) {
         return true;
@@ -8264,20 +8264,10 @@ bool sub_42B440(AnimRunInfo* run_info)
 
         sub_430490(obj, 0, 0);
 
-        if (obj_type == OBJ_TYPE_PC) {
-            item_obj = run_info->cur_stack_data->params[AGDATA_SCRATCH_OBJ].obj;
-            if (item_obj != OBJ_HANDLE_NULL) {
-                if (!tig_net_is_active()
-                    || tig_net_is_host()) {
-                    inventory_location = item_find_free_inv_loc_for_insertion(item_obj, obj);
-                    if (inventory_location != -1) {
-                        item_insert(item_obj, obj, inventory_location);
-                    } else {
-                        sub_466E50(item_obj, obj_field_int64_get(obj, OBJ_F_LOCATION));
-                    }
-                }
-            }
-        }
+        // FIX: An interrupted throw returned the item to the player only;
+        // NPCs lost it. It also re-inserted items that never left the
+        // inventory (throws started from the item menu).
+        anim_throw_item_return(obj, run_info->cur_stack_data->params[AGDATA_SCRATCH_OBJ].obj);
     }
 
     if (tig_net_is_active()
@@ -13198,6 +13188,54 @@ bool sub_433270(AnimRunInfo* run_info)
 }
 
 /**
+ * Last step of a throw: pays for it.
+ *
+ * FIX: The original paid even when nothing was thrown (the throw was
+ * cancelled or failed before the release). Releasing the item clears
+ * `AGDATA_SCRATCH_OBJ` (see `sub_42AB90`), so pay only then.
+ */
+bool anim_throw_item_charge(AnimRunInfo* run_info)
+{
+    if (run_info->cur_stack_data->params[AGDATA_SCRATCH_OBJ].obj != OBJ_HANDLE_NULL) {
+        return true;
+    }
+
+    return sub_433270(run_info);
+}
+
+/**
+ * Puts a throwable that was taken out of `obj`'s inventory for a throw, but
+ * never released, back into the inventory (or at `obj`'s feet).
+ *
+ * Such an item still has `OF_INVENTORY` but no inventory location (see
+ * `item_force_remove`); items still in the inventory are left alone.
+ */
+void anim_throw_item_return(int64_t obj, int64_t item_obj)
+{
+    int inventory_location;
+
+    if (obj == OBJ_HANDLE_NULL || item_obj == OBJ_HANDLE_NULL) {
+        return;
+    }
+
+    if (tig_net_is_active() && !tig_net_is_host()) {
+        return;
+    }
+
+    if ((obj_field_int32_get(item_obj, OBJ_F_FLAGS) & (OF_DESTROYED | OF_INVENTORY)) != OF_INVENTORY
+        || obj_field_int32_get(item_obj, OBJ_F_ITEM_INV_LOCATION) != -1) {
+        return;
+    }
+
+    inventory_location = item_find_free_inv_loc_for_insertion(item_obj, obj);
+    if (inventory_location != -1) {
+        item_insert(item_obj, obj, inventory_location);
+    } else {
+        sub_466E50(item_obj, obj_field_int64_get(obj, OBJ_F_LOCATION));
+    }
+}
+
+/**
  * Final step of `anim_goal_node_attempt_move`. UAP rules: walking no longer
  * costs an extra charge on top of the per-step move cost.
  */
@@ -14112,30 +14150,26 @@ bool anim_goal_throw_item(int64_t obj, int64_t item_obj, int64_t target_loc)
 
     ASSERT(item_obj != OBJ_HANDLE_NULL); // itemObj != OBJ_HANDLE_NULL
 
-    if (!sub_4348E0(obj, 0)) {
-        return false;
-    }
-
     if (item_obj == OBJ_HANDLE_NULL) {
         return false;
     }
 
-    if (!sub_44D500(&goal_data, obj, AG_THROW_ITEM)) {
+    // FIX: Callers take a thrown weapon out of the inventory before calling
+    // here. When the throw is refused (not this critter's turn, a throw
+    // already under way), the item used to stay in limbo and was lost.
+    if (!sub_4348E0(obj, 0)
+        || !sub_44D500(&goal_data, obj, AG_THROW_ITEM)) {
+        anim_throw_item_return(obj, item_obj);
         return false;
     }
 
     goal_data.params[AGDATA_TARGET_TILE].loc = target_loc;
     goal_data.params[AGDATA_SCRATCH_OBJ].obj = item_obj;
 
-    if (sub_44E6F0(obj, &goal_data)) {
-        return false;
-    }
-
-    if (!sub_424070(obj, 3, false, false)) {
-        return false;
-    }
-
-    if (!anim_goal_add(&goal_data, &stru_5A1908)) {
+    if (sub_44E6F0(obj, &goal_data)
+        || !sub_424070(obj, 3, false, false)
+        || !anim_goal_add(&goal_data, &stru_5A1908)) {
+        anim_throw_item_return(obj, item_obj);
         return false;
     }
 
