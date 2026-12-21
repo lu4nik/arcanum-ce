@@ -340,6 +340,62 @@ vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
     return src;
 }
 
+// Wind. Gusts are world-anchored noise blown along a slowly turning
+// direction; foliage sways inside its own silhouette, grass ripples, and in
+// dry weather a few dust motes drift outdoors.
+vec2 wind_dir() {
+    float a = 0.35 + 0.5 * sin(u_time * 0.013);
+    return vec2(cos(a), sin(a));
+}
+float wind_gust(vec2 wp) {
+    vec2 drift = wind_dir() * u_time * 55.0;
+    return fog_noise((wp - drift) / 256.0, 16.0);
+}
+// Horizontal sway (pixels) of foliage at world point wp, `tall` pixels above
+// its foot.
+float wind_sway(vec2 wp, float tall) {
+    float g = wind_gust(wp);
+    float body = sin(u_time * 1.6 + wp.x * 0.004 + wp.y * 0.002);
+    float flutter = sin(u_time * 7.3 + wp.x * 0.09 + wp.y * 0.05) * sin(u_time * 4.1 + wp.y * 0.07);
+    float bend = smoothstep(12.0, 150.0, tall) * (1.0 + 0.5 * smoothstep(150.0, 300.0, tall));
+    return bend * (0.4 + 1.6 * g) * (0.9 * body + 0.6 * flutter) * wind_dir().x;
+}
+vec3 wind_foliage(ivec2 p, ivec2 q, uint code, vec3 src) {
+    if (leaf_of(src) < 0.25) return src;
+    float tall = float(code & 0xFFFFu) - float(q.y);
+    if (tall < 12.0) return src;
+    vec2 pw = vec2(q) + u_weather.yz;
+    float dx = clamp(wind_sway(vec2(pw.x, pw.y * 2.0), tall), -3.0, 3.0);
+    int ix = int(floor(dx));
+    float f = dx - float(ix);
+    ivec2 a = p + ivec2(ix, 0);
+    ivec2 b = a + ivec2(1, 0);
+    // Only leaves of the same sprite move in: the silhouette stays put and
+    // branches, trunks and whatever stands behind do not smear.
+    if (code_at(a - u_rect.xy) != code || code_at(b - u_rect.xy) != code) return src;
+    vec3 ca = texelFetch(u_color, a, 0).rgb;
+    vec3 cb = texelFetch(u_color, b, 0).rgb;
+    if (leaf_of(ca) < 0.25 || leaf_of(cb) < 0.25) return src;
+    return mix(ca, cb, f);
+}
+// Dust motes: a few soft specks per cell, carried by the wind.
+vec3 wind_dust(vec2 wp, float gust) {
+    vec2 drift = wind_dir() * u_time * 38.0;
+    vec2 m = wp - drift;
+    vec2 cellsz = vec2(64.0, 64.0);
+    vec2 cell = floor(m / cellsz);
+    float r1 = water_hash(cell, vec2(64.0, 128.0));
+    if (r1 > 0.22 * gust) return vec3(0.0);
+    float r2 = water_hash(cell + 7.0, vec2(64.0, 128.0));
+    float r3 = water_hash(cell + 13.0, vec2(64.0, 128.0));
+    vec2 c0 = (cell + vec2(r2, r3)) * cellsz;
+    // Each mote bobs a little and fades in and out.
+    c0 += vec2(sin(u_time * 1.3 + r2 * 20.0), cos(u_time * 1.1 + r3 * 20.0) * 2.0) * 6.0;
+    float life = sin(u_time * 0.7 + r1 * 40.0) * 0.5 + 0.5;
+    vec2 d = (m - c0) * vec2(1.0, 0.5);
+    return vec3(0.75, 0.70, 0.60) * exp(-dot(d, d) / 1.4) * life;
+}
+
 float luma(ivec2 p) { return dot(texelFetch(u_color, p, 0).rgb, vec3(0.299, 0.587, 0.114)); }
 
 void main() {
@@ -362,6 +418,28 @@ void main() {
     bool indoor = ((code >> 20) & 1u) != 0u;
     vec3 w = world_at(q);
     float jn = ign(gl_FragCoord.xy);
+
+    // Wind (ARCANUM_LIT25D_SKIP bit 256 turns it off).
+    vec2 wind_wp = vec2(q) + u_weather.yz;
+    wind_wp.y *= 2.0;
+    float gust = wind_gust(wind_wp);
+    if ((u_skip & 256) == 0 && !indoor) {
+        if (cls == 1u) {
+            src = wind_foliage(p, q, code, src);
+            leaf = leaf_of(src);
+        } else if (cls == 0u && ((code >> 21) & 3u) == 0u) {
+            // Grass on the ground ripples as the gusts run over it.
+            float grass = leaf_of(src);
+            if (grass > 0.0) {
+                // Only where a gust passes, so it reads as patches running
+                // over the field, not as stripes.
+                float wave = sin(dot(wind_wp, wind_dir()) * 0.09 - u_time * 3.2
+                    + 2.0 * fog_noise(wind_wp / 64.0, 64.0));
+                float gusting = smoothstep(0.45, 0.85, gust);
+                src *= 1.0 + grass * 0.07 * gusting * wave;
+            }
+        }
+    }
 
     float gx = 0.5 * (luma(p + ivec2(2, 0)) - luma(p - ivec2(2, 0)))
         + 0.25 * (luma(p + ivec2(2, 1)) - luma(p - ivec2(2, 1)) + luma(p + ivec2(2, -1)) - luma(p - ivec2(2, -1)));
@@ -590,5 +668,9 @@ void main() {
         outc = mix(outc, fogc, amount);
     }
     outc += glow;
+    // Dust in dry weather, outdoors, faint at night.
+    if ((u_skip & 256) == 0 && !indoor && u_wet <= 0.0 && cls != 4u) {
+        outc += wind_dust(wind_wp, gust) * 0.22 * (1.0 - 0.8 * u_night) * (1.0 - u_fog);
+    }
     frag = vec4(min(outc, vec3(1.0)), 1.0);
 }
