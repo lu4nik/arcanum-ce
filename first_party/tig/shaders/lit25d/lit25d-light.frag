@@ -484,10 +484,17 @@ void main() {
         // Lamps mirrored in the water: a column towards the viewer that the
         // waves bend sideways and break into glints (ripple faces tilted
         // towards the viewer catch the lamp), wider in the rain.
-        float sway = g_water_grad.x * 260.0;
-        float tilt = g_ripple_grad.y * 70.0;
-        float glint = 0.25 + 1.5 * smoothstep(-0.3, 1.0, tilt);
-        if ((u_skip & 64) != 0) glint = 1.0;
+        // Short horizontal dashes that shimmer, as on real water, swaying
+        // a few pixels with the ripples.
+        vec2 pw = vec2(q) + u_weather.yz;
+        vec2 wp = vec2(pw.x, pw.y * 2.0);
+        float sway = clamp(g_ripple_grad.x * 160.0 + g_water_grad.x * 40.0, -4.0, 4.0);
+        float fine = fog_noise(vec2(wp.x / 32.0 + u_time * 0.3, wp.y / 8.0 - u_time * 1.1), 128.0);
+        float glint = 0.2 + 1.6 * smoothstep(0.4, 0.75, fine);
+        if ((u_skip & 64) != 0) {
+            sway = 0.0;
+            glint = 1.0;
+        }
         for (int i = 0; i < u_num_lights; i++) {
             vec4 lp = u_lpos[i];
             vec2 dd = vec2(q) - vec2(lp.x, lp.y);
