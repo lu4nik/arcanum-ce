@@ -438,6 +438,19 @@ float fire_smoke(vec2 qf, vec2 flame) {
     return body * along * (0.35 + 0.65 * n);
 }
 
+// How much a patch of ground looks like stone rather than grass or earth:
+// grey around this pixel. The game marks some paving at canal edges as
+// natural ground; by their look they still get the wet street's sheen.
+float paving_look(ivec2 p) {
+    float sat = 0.0;
+    for (int k = 0; k < 5; k++) {
+        ivec2 o = ivec2(k == 1 ? 6 : k == 2 ? -6 : 0, k == 3 ? 3 : k == 4 ? -3 : 0);
+        vec3 c = texelFetch(u_color, p + o, 0).rgb;
+        sat += (max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) / max(max(c.r, max(c.g, c.b)), 0.05);
+    }
+    return 1.0 - smoothstep(0.12, 0.30, sat / 5.0);
+}
+
 float luma(ivec2 p) { return dot(texelFetch(u_color, p, 0).rgb, vec3(0.299, 0.587, 0.114)); }
 
 void main() {
@@ -522,7 +535,8 @@ void main() {
     // Rain: wet ground and walls go darker and a little richer.
     bool natural = ((code >> 23) & 1u) != 0u;
     // Only paving gets a mirror-like film of water; grass just darkens.
-    bool wet_floor = cls == 0u && !indoor && u_wet > 0.0 && !water && !natural;
+    float pave = natural ? (cls == 0u ? paving_look(p) : 0.0) : 1.0;
+    bool wet_floor = cls == 0u && !indoor && u_wet > 0.0 && !water && pave > 0.01;
     if (u_wet > 0.0 && !indoor && !water && (cls == 0u || cls == 3u || cls == 4u)) {
         float k = u_wet * (cls == 0u ? 1.0 : 0.5);
         float l = dot(src, vec3(0.299, 0.587, 0.114));
@@ -577,19 +591,23 @@ void main() {
         shade = max(shade, (1.0 - sh) * att * strength);
         // Water mirrors lamps in its own pass below (not limited to the
         // light's radius).
-        if (!water && cls == 0u && !indoor && !natural && (u_night > 0.0 || wet_floor)) {
+        if (!water && cls == 0u && !indoor && pave > 0.01 && (u_night > 0.0 || wet_floor)) {
             vec2 ls = vec2(lp.x, lp.y);
             vec2 dd = vec2(q) - ls;
             float below = smoothstep(-4.0, 10.0, dd.y);
             float streak = exp(-dd.x * dd.x / 60.0 - dd.y * dd.y / 3200.0) * below;
-            glow += u_lcol[i].rgb * streak * sh * 0.16 * u_night;
+            // The mirrored streak takes no shadow: the shadow is traced only
+            // where the lamp's light still shows, so beyond that it would
+            // switch off in a hard line; and a railing between ground and
+            // lamp does not hide the lamp's reflection.
+            glow += u_lcol[i].rgb * streak * 0.16 * u_night * pave;
             if (wet_floor) {
                 // A wet street mirrors lamps as long streaks towards the
                 // viewer, broken up by the cobbles and trembling with the rain.
                 float mirror = exp(-dd.x * dd.x / 260.0 - dd.y * dd.y / 9000.0) * below;
                 float pool = exp(-dot(dd, dd) / 3000.0);
                 float catchlight = 0.45 + 0.55 * stone;
-                glow += u_lcol[i].rgb * (mirror * 0.35 + pool * 0.12) * catchlight * sh * u_wet * (0.35 + 0.65 * u_night);
+                glow += u_lcol[i].rgb * (mirror * 0.35 + pool * 0.12 * mix(1.0, sh, smoothstep(0.02, 0.06, att * strength))) * catchlight * u_wet * (0.35 + 0.65 * u_night) * pave;
             }
         }
     }
@@ -687,7 +705,7 @@ void main() {
     }
     if (!indoor) outc *= u_grade.xyz;
     if (wet_floor) {
-        outc += vec3(0.035, 0.040, 0.050) * u_wet * stone * (1.0 - 0.7 * u_night) * (1.0 - ao);
+        outc += vec3(0.035, 0.040, 0.050) * u_wet * stone * (1.0 - 0.7 * u_night) * (1.0 - ao) * pave;
     }
     // Ground fog: drifting banks anchored to the world, thick at the ground
     // and thinning with height, so people and lamps stand out of it. Lamps
