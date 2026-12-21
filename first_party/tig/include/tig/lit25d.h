@@ -65,6 +65,7 @@ typedef struct TigLit25dFrame {
     float night; // 0 day .. 1 night
     float wet; // 0 dry .. 1 soaked (rain on the ground)
     float fog; // 0 clear .. 1 thick ground fog
+    float dust; // dust motes in the wind: 0 none, 1 normal, more in deserts
     float world_x; // world position of the G-buffer's top-left, mod 4096
     float world_y;
     int tile_x; // G-buffer coords of some floor tile's top-left (HD tiles)

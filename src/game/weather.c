@@ -15,6 +15,8 @@
 #include "game/obj.h"
 #include "game/player.h"
 #include "game/roof.h"
+#include "game/sector.h"
+#include "game/terrain.h"
 #include "game/tile.h"
 #include "game/timeevent.h"
 
@@ -124,6 +126,66 @@ static float weather_forecast(void)
     return a + (b - a) * t;
 }
 
+// Climate of the world map region the player is in (its terrain type):
+// how often and how hard it rains, how often there is morning fog, and how
+// much dust the wind carries. Snowy regions get no rain (Stillwater, the
+// northern mountains), deserts hardly any.
+typedef struct WeatherClimate {
+    float rain; // multiplies the rain forecast; 0 = never rains
+    float fog; // chance of a foggy morning
+    float dust;
+} WeatherClimate;
+
+static WeatherClimate weather_climate(void)
+{
+    WeatherClimate c = { 1.0f, 0.33f, 1.0f };
+    int64_t pc_obj = player_get_local_pc_obj();
+    if (pc_obj == OBJ_HANDLE_NULL) {
+        return c;
+    }
+
+    uint16_t tid = sub_4E87F0(sector_id_from_loc(obj_field_int64_get(pc_obj, OBJ_F_LOCATION)));
+    if (tid == 0xFFFF) {
+        return c;
+    }
+
+    switch (sub_4E8DC0(tid)) {
+    case TERRAIN_TYPE_SNOW_PLAINS:
+    case TERRAIN_TYPE_SNOWY_MOUNTAINS:
+        c.rain = 0.0f;
+        c.dust = 0.0f;
+        break;
+    case TERRAIN_TYPE_DESERT:
+    case TERRAIN_TYPE_DESERT_ISLAND:
+    case TERRAIN_TYPE_DESERT_MOUNTAINS:
+    case TERRAIN_TYPE_SCORCHED_EARTH:
+        c.rain = 0.15f;
+        c.fog = 0.0f;
+        c.dust = 3.0f;
+        break;
+    case TERRAIN_TYPE_SWAMPS:
+        c.rain = 1.2f;
+        c.fog = 0.66f;
+        c.dust = 0.2f;
+        break;
+    case TERRAIN_TYPE_TROPICAL_JUNGLE:
+    case TERRAIN_TYPE_TROPICAL_MOUNTAINS:
+        c.rain = 1.4f;
+        c.fog = 0.5f;
+        c.dust = 0.3f;
+        break;
+    case TERRAIN_TYPE_PLAINS:
+    case TERRAIN_TYPE_DEFORESTED:
+        c.dust = 1.6f;
+        break;
+    default:
+        break;
+    }
+    return c;
+}
+
+static WeatherClimate weather_here = { 1.0f, 0.33f, 1.0f };
+
 static int weather_get_mode(void)
 {
     if (weather_mode < 0) {
@@ -138,10 +200,13 @@ static int weather_get_mode(void)
 static float weather_target(void)
 {
     switch (weather_get_mode()) {
-    case 1:
-        return weather_forecast();
+    case 1: {
+        float rain = weather_forecast() * weather_here.rain;
+        return rain > 1.0f ? 1.0f : rain;
+    }
     case 2:
-        return 1.0f;
+        // "Always raining", wherever the climate has rain at all.
+        return weather_here.rain > 0.0f ? 1.0f : 0.0f;
     default:
         return 0.0f;
     }
@@ -159,11 +224,11 @@ static float weather_fog_forecast(void)
     h *= 0x85EBCA6Bu;
     h ^= h >> 13;
     float u = (float)(h & 0xFFFF) / 65535.0f;
-    if (u > 0.33f) {
+    if (u > weather_here.fog) {
         return 0.0f;
     }
 
-    float amount = 0.6f + u / 0.33f * 0.4f;
+    float amount = 0.6f + u / weather_here.fog * 0.4f;
     float k;
     if (t < 2.0f || t > 10.0f) {
         k = 0.0f;
@@ -176,7 +241,7 @@ static float weather_fog_forecast(void)
     }
     k = k * k * (3.0f - 2.0f * k);
 
-    float rain = weather_forecast();
+    float rain = weather_forecast() * weather_here.rain;
     return amount * k * (rain > 0.0f ? 0.0f : 1.0f);
 }
 
@@ -288,6 +353,8 @@ static bool weather_query(int width, int height)
     if (dt > 0.05f) {
         dt = 0.05f;
     }
+
+    weather_here = weather_climate();
 
     // Ease towards the forecast over ~10 seconds.
     float target = weather_target();
@@ -686,4 +753,12 @@ static void weather_sound_exit(void)
         weather_audio_stream = NULL;
     }
     SDL_SetAtomicInt(&weather_audio_gain_target, 0);
+}
+
+float weather_dust(void)
+{
+    if (!map_is_valid() || map_current_map() != map_by_type(MAP_TYPE_START_MAP)) {
+        return 0.0f;
+    }
+    return weather_climate().dust;
 }

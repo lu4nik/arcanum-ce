@@ -12,7 +12,7 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
     vec4 u_hd;        // HD tiles: x, y = a tile's top-left (G-buffer), z = scale, w = layers
     vec4 u_lpos[64];  // x, y (G-buffer), z, radius
     vec4 u_lcol[64];  // rgb, a = flicker
-    vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096)
+    vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096), w = dust
 };
 #define u_origin u_iparams.x
 #define u_mode u_iparams.y
@@ -669,8 +669,8 @@ void main() {
     }
     outc += glow;
     // Dust in dry weather, outdoors, faint at night.
-    if ((u_skip & 256) == 0 && !indoor && u_wet <= 0.0 && cls != 4u) {
-        outc += wind_dust(wind_wp, gust) * 0.22 * (1.0 - 0.8 * u_night) * (1.0 - u_fog);
+    if ((u_skip & 256) == 0 && !indoor && u_wet <= 0.0 && cls != 4u && u_weather.w > 0.0) {
+        outc += wind_dust(wind_wp, min(gust * u_weather.w, 3.0)) * 0.22 * (1.0 - 0.8 * u_night) * (1.0 - u_fog);
     }
     frag = vec4(min(outc, vec3(1.0)), 1.0);
 }

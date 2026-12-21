@@ -1571,10 +1571,20 @@ void frag_main()
     {
         _3857 = _3851;
     }
-    if (_3857 && (cls != 4u))
+    bool _3860 = _3857 && (cls != 4u);
+    bool _3866;
+    if (_3860)
+    {
+        _3866 = _172_u_weather.w > 0.0f;
+    }
+    else
+    {
+        _3866 = _3860;
+    }
+    if (_3866)
     {
         float2 param_61 = wind_wp;
-        float param_62 = gust;
+        float param_62 = min(gust * _172_u_weather.w, 3.0f);
         outc += (((wind_dust(param_61, param_62) * 0.2199999988079071044921875f) * (1.0f - (0.800000011920928955078125f * _172_u_params.w))) * (1.0f - _172_u_weather.x));
     }
     frag = float4(min(outc, 1.0f.xxx), 1.0f);
