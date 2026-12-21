@@ -107,6 +107,12 @@ void tig_palette_modify(const TigPaletteModifyInfo* modify_info)
         return;
     }
 
+    // FIX: The source comes from art that may have failed to load (see
+    // `tig_art_anim_data`); copying from it crashed the game.
+    if (modify_info->src_palette == NULL || modify_info->dst_palette == NULL) {
+        return;
+    }
+
     if (modify_info->dst_palette != modify_info->src_palette) {
         tig_palette_copy(modify_info->dst_palette, modify_info->src_palette);
     }

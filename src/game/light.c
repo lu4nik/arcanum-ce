@@ -2192,11 +2192,17 @@ void sub_4DE390(Light* light)
     if (light->tint_color == tig_color_make(255, 255, 255)) {
         sub_4DE4D0(light);
     } else {
+        // FIX: Without the light's art there is nothing to tint; keep the
+        // untinted look instead of copying an invalid palette.
+        if (tig_art_anim_data(light->art_id, &art_anim_data) != TIG_OK) {
+            sub_4DE4D0(light);
+            return;
+        }
+
         if (light->palette == NULL) {
             light->palette = tig_palette_create();
         }
 
-        tig_art_anim_data(light->art_id, &art_anim_data);
         palette_modify_info.flags = TIG_PALETTE_MODIFY_TINT;
         palette_modify_info.tint_color = light->tint_color;
         palette_modify_info.src_palette = art_anim_data.palette1;

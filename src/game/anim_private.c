@@ -841,6 +841,18 @@ bool anim_recover_handles(AnimRunInfo* run_info, AnimGoalSubNode* goal_subnode)
                     return false;
                 }
 
+                // FIX: Destroying an object does not clear every animation
+                // handle that refers to it. A recovered handle to a destroyed
+                // object kept its sector pinned in the sector cache, which then
+                // thrashed with the sectors actually needed (the "loading"
+                // clock while walking). Treat it as a failed recovery
+                // (Dergash, UAP Hotfixes #65).
+                if ((obj_field_int32_get(obj, OBJ_F_FLAGS) & OF_DESTROYED) != 0) {
+                    tig_debug_printf("Anim: Recovered handle refers to a destroyed object, dropping it.\n");
+                    run_info->cur_stack_data->params[idx].obj = OBJ_HANDLE_NULL;
+                    return false;
+                }
+
                 run_info->cur_stack_data->params[idx].obj = obj;
             }
         }
