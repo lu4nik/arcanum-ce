@@ -396,6 +396,57 @@ vec3 wind_dust(vec2 wp, float gust) {
     return vec3(0.75, 0.70, 0.60) * exp(-dot(d, d) / 1.4) * life;
 }
 
+// Sharp shadow of a character on the ground from a lamp: the straight line
+// from the ground point to the lamp is sampled by height, densely where
+// people are, and a character pixel whose foot depth matches blocks it.
+// Returns 0 (open) .. 1 (blocked).
+float critter_shadow(vec3 g, vec3 l, float j) {
+    float top = min(l.z - 4.0, 120.0);
+    if (top <= g.z + 8.0) return 0.0;
+    float hit = 0.0;
+    for (int k = 0; k < 12; k++) {
+        float z = g.z + 4.0 + (float(k) + j) * (top - g.z - 4.0) / 12.0;
+        vec3 s = mix(g, l, (z - g.z) / (l.z - g.z));
+        ivec2 sp = project(s);
+        uint c = code_at(sp);
+        if (c == NONE || cls_of(c) != 2u) continue;
+        vec3 o = world_at(sp);
+        hit = max(hit, 1.0 - smoothstep(5.0, 11.0, abs(o.y - s.y)));
+        if (hit >= 1.0) break;
+    }
+    return hit;
+}
+
+// Fire: a few embers rising from the flame and drifting with the wind.
+vec3 fire_embers(vec2 qf, vec2 flame, vec2 seed) {
+    vec3 c = vec3(0.0);
+    for (int j = 0; j < 5; j++) {
+        float h1 = fract(sin(dot(seed + float(j) * 7.13, vec2(12.9898, 78.233))) * 43758.5453);
+        float h2 = fract(h1 * 17.31 + 0.27);
+        float period = 1.4 + h1 * 1.2;
+        float t = fract(u_time / period + h2);
+        vec2 pos = flame + vec2((h1 - 0.5) * 12.0 + wind_dir().x * t * 28.0 + sin(t * 9.0 + h2 * 20.0) * 3.0,
+            -6.0 - t * (55.0 + h2 * 40.0));
+        vec2 d = qf - pos;
+        float fade = (1.0 - t) * (1.0 - t) * step(0.35, h2 + 0.3 * sin(u_time * 0.9 + h1 * 30.0));
+        c += vec3(1.0, 0.55, 0.15) * exp(-dot(d, d) / 1.3) * fade;
+    }
+    return c;
+}
+// Fire: a thin smoke plume above the flame, bent by the wind.
+float fire_smoke(vec2 qf, vec2 flame) {
+    vec2 v = qf - flame;
+    float up = -v.y;
+    if (up < 8.0 || up > 140.0) return 0.0;
+    float cx = wind_dir().x * up * 0.4 + sin(up * 0.05 - u_time * 1.3) * 4.0;
+    float width = 5.0 + up * 0.2;
+    float body = exp(-(v.x - cx) * (v.x - cx) / (width * width));
+    float along = smoothstep(8.0, 30.0, up) * (1.0 - smoothstep(70.0, 140.0, up));
+    vec2 pw = qf + u_weather.yz;
+    float n = fog_noise((pw + vec2(0.0, u_time * 28.0)) / 16.0, 256.0);
+    return body * along * (0.35 + 0.65 * n);
+}
+
 float luma(ivec2 p) { return dot(texelFetch(u_color, p, 0).rgb, vec3(0.299, 0.587, 0.114)); }
 
 void main() {
@@ -536,6 +587,10 @@ void main() {
             vec3 side = normalize(vec3(-d.y, d.x, 0.0) + 1e-4) * 7.0;
             sh = 0.5 * (trace(w, mix(w, lw + side * (jn - 0.5) * 2.0, 0.9), code, 16, jn)
                 + trace(w, mix(w, lw - side * (jn - 0.5) * 2.0, 0.9), code, 16, fract(jn + 0.5)));
+            // People get a crisp silhouette shadow from lamps (bit 512 off).
+            if (cls == 0u && (u_skip & 512) == 0) {
+                sh = min(sh, 1.0 - 0.85 * critter_shadow(w, lw, jn));
+            }
         }
         // Water hardly scatters lamp light; it mirrors it instead (below).
         acc += u_lcol[i].rgb * att * ndl * sh * (water ? 0.25 : 1.0);
@@ -584,6 +639,7 @@ void main() {
             glow += u_lcol[i].rgb * mirror * 0.4 * glint * (0.25 + 0.75 * max(u_night, u_wet));
         }
     }
+    float smoke = 0.0;
     for (int i = 0; i < u_num_lights; i++) {
         // Only lamps with a visible flame (alpha >= 1) glow in the air; the
         // game also has invisible light sources for mood.
@@ -593,6 +649,13 @@ void main() {
         vec2 dd = vec2(q) - flame;
         float r2 = dot(dd, dd);
         glow += u_lcol[i].rgb * (exp(-r2 / 260.0) * 0.35 + exp(-r2 / 2400.0) * 0.12) * (0.35 + 0.65 * u_night);
+        // Open flames (warm and flickering, not gas lamps) throw embers and,
+        // outdoors, a little smoke (ARCANUM_LIT25D_SKIP bit 1024 off).
+        bool fire = fract(u_lcol[i].a) > 0.05 && u_lcol[i].r > u_lcol[i].b + 0.15;
+        if (fire && (u_skip & 1024) == 0 && r2 < 160.0 * 160.0) {
+            glow += fire_embers(vec2(q), flame, floor(flame + u_weather.yz) * 0.01) * (0.5 + 0.5 * u_night);
+            if (!indoor || cls == 3u || cls == 4u) smoke = max(smoke, fire_smoke(vec2(q), flame));
+        }
         // In fog every lamp wears a wide halo.
         if (u_fog > 0.0 && (!indoor || cls == 3u || cls == 4u) && !(cls != 0u && ((code >> 21) & 1u) != 0u)) {
             glow += u_lcol[i].rgb * exp(-r2 / 16000.0) * 0.20 * u_fog * (0.4 + 0.6 * u_night);
@@ -666,6 +729,11 @@ void main() {
         vec3 fogc = vec3(0.60, 0.64, 0.68) * mix(1.0, 0.18, u_night) * u_grade.xyz;
         fogc += acc * 0.30 / (1.0 + dot(acc, vec3(0.333)) * 0.5);
         outc = mix(outc, fogc, amount);
+    }
+    // Smoke veils what is behind it, lit by the scene's ambient light.
+    if (smoke > 0.0) {
+        vec3 smokec = vec3(0.42, 0.40, 0.38) * mix(1.0, 0.25, u_night) * u_grade.xyz;
+        outc = mix(outc, smokec, smoke * 0.28);
     }
     outc += glow;
     // Dust in dry weather, outdoors, faint at night.
