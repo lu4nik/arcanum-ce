@@ -317,8 +317,8 @@ static void weather_spawn(WeatherDrop* drop, double ox, double oy, int width, in
     drop->phase = weather_rand() * 6.2831853f;
     if (weather_drops_snow) {
         // Flakes drift down slowly; near ones are bigger and brighter.
-        drop->speed = 40.0f + near * 70.0f;
-        drop->length = near > 0.85f ? 3.0f : (near > 0.45f ? 2.0f : 1.0f);
+        drop->speed = 90.0f + near * 110.0f;
+        drop->length = near > 0.75f ? 2.0f : 1.0f;
         drop->alpha = 120 + (int)(near * 110.0f);
         if (initial) {
             drop->height = weather_rand() * top;
@@ -436,7 +436,7 @@ static void weather_draw_flake(WeatherDrop* drop, uint32_t* pixels, int pitch, i
         a = (int)((float)a * drop->splash / WEATHER_SNOW_LIE_TIME * 0.6f);
     } else {
         drop->height -= drop->speed * dt;
-        drop->phase += dt * (1.1f + drop->speed * 0.01f);
+        drop->phase += dt * (1.6f + drop->speed * 0.01f);
         if (drop->height <= 0.0f) {
             drop->height = 0.0f;
             drop->splash = WEATHER_SNOW_LIE_TIME;
@@ -512,7 +512,7 @@ static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height)
         weather_num_drops = 0;
     }
 
-    int wanted = (int)((float)view_w * (float)view_h / (weather_drops_snow ? 450.0f : 700.0f) * weather_intensity);
+    int wanted = (int)((float)view_w * (float)view_h / (weather_drops_snow ? 260.0f : 700.0f) * weather_intensity);
     if (wanted > WEATHER_MAX_DROPS) {
         wanted = WEATHER_MAX_DROPS;
     }
