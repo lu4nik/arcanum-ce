@@ -1167,6 +1167,10 @@ int tig_art_anim_data(tig_art_id_t art_id, TigArtAnimData* data)
 
     cache_entry_index = sub_51AA90(art_id);
     if (cache_entry_index == -1) {
+        // FIX: Many callers ignore the result and pass `palette1` on to
+        // `tig_palette_modify`; leaving the struct uninitialized crashed the
+        // game when the art failed to load (Dergash, arcanum-ce#172).
+        memset(data, 0, sizeof(*data));
         return TIG_ERR_GENERIC;
     }
 
