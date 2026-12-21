@@ -200,6 +200,7 @@ float fog_noise(vec2 p, float period) {
 const float TAU = 6.2831853;
 float g_wave_h;
 vec2 g_ripple_grad;
+vec2 g_water_grad; // total slope of the waves, zero when the water is still
 vec2 water_waves(vec2 wp) {
     // (cycles per 4096 px in x, in y, speed, amplitude)
     // Swells first, ripples after; the ripples come in patches (gusts), so
@@ -227,6 +228,7 @@ vec2 water_waves(vec2 wp) {
     }
     g_wave_h = h;
     g_ripple_grad = ripple;
+    g_water_grad = grad;
     return grad;
 }
 float water_hash(vec2 c, vec2 period) {
@@ -341,6 +343,8 @@ vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
 float luma(ivec2 p) { return dot(texelFetch(u_color, p, 0).rgb, vec3(0.299, 0.587, 0.114)); }
 
 void main() {
+    g_ripple_grad = vec2(0.0);
+    g_water_grad = vec2(0.0);
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec3 src = texelFetch(u_color, p, 0).rgb;
     float stone = smoothstep(0.06, 0.32, dot(src, vec3(0.299, 0.587, 0.114)));
@@ -458,15 +462,9 @@ void main() {
         // Water hardly scatters lamp light; it mirrors it instead (below).
         acc += u_lcol[i].rgb * att * ndl * sh * (water ? 0.25 : 1.0);
         shade = max(shade, (1.0 - sh) * att * strength);
-        if (water) {
-            // Lamps mirrored in the water: a soft column towards the viewer,
-            // blurrier when the rain roughens the surface.
-            vec2 dd = vec2(q) - vec2(lp.x, lp.y);
-            float below = smoothstep(-4.0, 20.0, dd.y);
-            float wide = 90.0 + 160.0 * u_wet;
-            float mirror = exp(-dd.x * dd.x / wide - dd.y * dd.y / 16000.0) * below;
-            glow += u_lcol[i].rgb * mirror * 0.4 * (0.25 + 0.75 * max(u_night, u_wet));
-        } else if (cls == 0u && !indoor && !natural && (u_night > 0.0 || wet_floor)) {
+        // Water mirrors lamps in its own pass below (not limited to the
+        // light's radius).
+        if (!water && cls == 0u && !indoor && !natural && (u_night > 0.0 || wet_floor)) {
             vec2 ls = vec2(lp.x, lp.y);
             vec2 dd = vec2(q) - ls;
             float below = smoothstep(-4.0, 10.0, dd.y);
@@ -480,6 +478,25 @@ void main() {
                 float catchlight = 0.45 + 0.55 * stone;
                 glow += u_lcol[i].rgb * (mirror * 0.35 + pool * 0.12) * catchlight * sh * u_wet * (0.35 + 0.65 * u_night);
             }
+        }
+    }
+    if (water) {
+        // Lamps mirrored in the water: a column towards the viewer that the
+        // waves bend sideways and break into glints (ripple faces tilted
+        // towards the viewer catch the lamp), wider in the rain.
+        float sway = g_water_grad.x * 260.0;
+        float tilt = g_ripple_grad.y * 70.0;
+        float glint = 0.25 + 1.5 * smoothstep(-0.3, 1.0, tilt);
+        if ((u_skip & 64) != 0) glint = 1.0;
+        for (int i = 0; i < u_num_lights; i++) {
+            vec4 lp = u_lpos[i];
+            vec2 dd = vec2(q) - vec2(lp.x, lp.y);
+            dd.x += sway * smoothstep(0.0, 60.0, dd.y);
+            float wide = 90.0 + 160.0 * u_wet;
+            if (dd.x * dd.x > wide * 12.0) continue;
+            float below = smoothstep(-4.0, 20.0, dd.y);
+            float mirror = exp(-dd.x * dd.x / wide - dd.y * dd.y / 16000.0) * below;
+            glow += u_lcol[i].rgb * mirror * 0.4 * glint * (0.25 + 0.75 * max(u_night, u_wet));
         }
     }
     for (int i = 0; i < u_num_lights; i++) {
