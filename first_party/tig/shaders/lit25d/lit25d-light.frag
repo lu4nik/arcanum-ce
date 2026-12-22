@@ -243,8 +243,12 @@ bool water_look(vec3 c) {
 bool water_code(uint c) {
     return c != NONE && cls_of(c) == 0u && ((c >> 20) & 1u) == 0u && ((c >> 21) & 3u) != 0u;
 }
-// Is the G-buffer pixel q land (for the shore)? Off-screen counts as water.
+// Is the G-buffer pixel q land (for the shore)? Off-screen counts as water:
+// the G-buffer goes on past the screen's edge but the frame does not, and
+// what is missing there would read as a shore along the edge.
 bool land_at(ivec2 q) {
+    ivec2 sp = q + u_rect.xy;
+    if (any(lessThan(sp, ivec2(0))) || any(greaterThanEqual(sp, textureSize(u_color, 0)))) return false;
     uint c = code_at(q);
     if (c == NONE || cls_of(c) != 0u) return false;
     uint wb = (c >> 21) & 3u;
@@ -253,6 +257,7 @@ bool land_at(ivec2 q) {
     return !water_look(texelFetch(u_color, q + u_rect.xy, 0).rgb);
 }
 vec3 water_fetch(vec2 sp) {
+    sp = clamp(sp, vec2(0.0), vec2(textureSize(u_color, 0) - 2));
     ivec2 i0 = ivec2(floor(sp));
     vec2 f = sp - vec2(i0);
     vec3 a = texelFetch(u_color, i0, 0).rgb;
@@ -714,7 +719,7 @@ void main() {
         float bank = 0.08 + 0.92 * smoothstep(0.3, 0.8, n);
         float low = exp(-max(w.z, 0.0) / 55.0);
         float amount = clamp(u_fog * (0.05 + 0.66 * bank * low), 0.0, 0.8);
-        vec3 fogc = vec3(0.60, 0.64, 0.68) * mix(1.0, 0.18, u_night) * u_grade.xyz;
+        vec3 fogc = vec3(0.60, 0.64, 0.68) * mix(1.0, 0.36, u_night) * u_grade.xyz;
         fogc += acc * 0.30 / (1.0 + dot(acc, vec3(0.333)) * 0.5);
         outc = mix(outc, fogc, amount);
     }

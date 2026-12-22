@@ -481,6 +481,16 @@ static LitLampMemo* lit_lamp_memo_find(float wx, float wy)
     return NULL;
 }
 
+// Is this G-buffer pixel a drawn roof?
+static bool lit_roof_at(int x, int y)
+{
+    if (lit_frame.gbuf == NULL || x < 0 || y < 0 || x >= lit_frame.width || y >= lit_frame.height) {
+        return false;
+    }
+    uint32_t code = lit_frame.gbuf[(size_t)y * (size_t)lit_frame.gbuf_pitch + (size_t)x];
+    return ((code >> 16) & 15u) == TIG_LIT25D_CLASS_ROOF;
+}
+
 static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
 {
     for (int i = 0; i < lit_frame.num_lights && i < TIG_LIT25D_MAX_LIGHTS; i++) {
@@ -530,6 +540,12 @@ static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
                 flame = true;
                 best_k = sy + 20 > 60 ? sy + 20 : 60;
                 if (best_k > 90) best_k = 90;
+            }
+            // A lamp inside a house, under its roof, shows no flame.
+            if (flame
+                && lit_roof_at((int)l->x, (int)l->y)
+                && lit_roof_at((int)l->x, (int)l->y - best_k)) {
+                flame = false;
             }
         } else {
             if (memo == NULL) {
