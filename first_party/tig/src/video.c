@@ -717,6 +717,42 @@ static SDL_Texture* tig_video_scalefx_direct(void)
     return tig_video_sfx_texture;
 }
 
+// Local experiment: draws the world overlay over the presented frame, then the
+// interface windows again on top of it, from the same frame.
+static void tig_video_draw_world_overlay(const TigVideoOverlay* overlay, SDL_Texture* frame, int width, int height)
+{
+    SDL_Renderer* renderer = tig_video_state.renderer;
+    SDL_Rect clip = { overlay->clip.x, overlay->clip.y, overlay->clip.width, overlay->clip.height };
+    SDL_BlendMode blend_mode;
+    TigRect rects[64];
+    float frame_width;
+    float frame_height;
+
+    SDL_GetRenderDrawBlendMode(renderer, &blend_mode);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderClipRect(renderer, &clip);
+    SDL_RenderGeometryRaw(renderer, NULL,
+        &(overlay->vertices[0].x), sizeof(TigVideoOverlayVertex),
+        (const SDL_FColor*)&(overlay->vertices[0].r), sizeof(TigVideoOverlayVertex),
+        NULL, 0,
+        overlay->num_vertices,
+        overlay->indices, overlay->num_indices, sizeof(int));
+    SDL_SetRenderClipRect(renderer, NULL);
+    SDL_SetRenderDrawBlendMode(renderer, blend_mode);
+
+    if (!SDL_GetTextureSize(frame, &frame_width, &frame_height)) {
+        return;
+    }
+    float kx = frame_width / (float)width;
+    float ky = frame_height / (float)height;
+    int num_rects = tig_window_overlay_rects(width, height, rects, 64);
+    for (int r = 0; r < num_rects; r++) {
+        SDL_FRect dst = { (float)rects[r].x, (float)rects[r].y, (float)rects[r].width, (float)rects[r].height };
+        SDL_FRect src = { dst.x * kx, dst.y * ky, dst.w * kx, dst.h * ky };
+        SDL_RenderTexture(renderer, frame, &src, &dst);
+    }
+}
+
 int tig_video_flip(void)
 {
     // Local tweak: optional frame-cost log (ARCANUM_FLIP_BENCH=1).
@@ -755,37 +791,13 @@ int tig_video_flip(void)
         }
     }
 
-    // Local experiment: world overlay (weather), drawn on a copy of the frame
-    // like the lighting pass, with interface windows put back on top.
-    if (tig_video_world_overlay != NULL
-        && SDL_BYTESPERPIXEL(unlit_surface->format) == 4
-        && tig_video_world_overlay(NULL, 0, unlit_surface->w, unlit_surface->h)) {
-        SDL_Surface* dst = tig_video_state.surface;
-        if (dst == unlit_surface) {
-            static SDL_Surface* overlay_surface;
-            if (overlay_surface != NULL && (overlay_surface->w != unlit_surface->w || overlay_surface->h != unlit_surface->h)) {
-                SDL_DestroySurface(overlay_surface);
-                overlay_surface = NULL;
-            }
-            if (overlay_surface == NULL) {
-                overlay_surface = SDL_CreateSurface(unlit_surface->w, unlit_surface->h, unlit_surface->format);
-            }
-            dst = overlay_surface;
-            if (dst != NULL) {
-                SDL_BlitSurface(unlit_surface, NULL, dst, NULL);
-            }
-        }
-        if (dst != NULL
-            && tig_video_world_overlay((uint32_t*)dst->pixels, dst->pitch / 4, dst->w, dst->h)) {
-            TigRect rects[64];
-            int num_rects = tig_window_overlay_rects(unlit_surface->w, unlit_surface->h, rects, 64);
-            for (int r = 0; r < num_rects; r++) {
-                SDL_Rect rr = { rects[r].x, rects[r].y, rects[r].width, rects[r].height };
-                SDL_BlitSurface(unlit_surface, &rr, dst, &rr);
-            }
-            tig_video_state.surface = dst;
-        }
-    }
+    // Local experiment: world overlay (weather), see below. Asked here because
+    // it also moves the weather on.
+    TigVideoOverlay overlay;
+    SDL_zero(overlay);
+    bool has_overlay = tig_video_world_overlay != NULL
+        && tig_video_world_overlay(&overlay, unlit_surface->w, unlit_surface->h)
+        && overlay.num_indices > 0;
 
     SDL_Texture* smooth = NULL;
     bool direct = false;
@@ -815,7 +827,11 @@ int tig_video_flip(void)
     // draw colour white).
     SDL_SetRenderDrawColor(tig_video_state.renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
     SDL_RenderClear(tig_video_state.renderer);
-    SDL_RenderTexture(tig_video_state.renderer, smooth != NULL ? smooth : tig_video_state.texture, NULL, NULL);
+    SDL_Texture* frame_texture = smooth != NULL ? smooth : tig_video_state.texture;
+    SDL_RenderTexture(tig_video_state.renderer, frame_texture, NULL, NULL);
+    if (has_overlay) {
+        tig_video_draw_world_overlay(&overlay, frame_texture, unlit_surface->w, unlit_surface->h);
+    }
     for (int r = 0; r < num_crisp; r++) {
         SDL_FRect rect = { (float)crisp[r].x, (float)crisp[r].y, (float)crisp[r].width, (float)crisp[r].height };
         SDL_RenderTexture(tig_video_state.renderer, tig_video_state.texture, &rect, &rect);

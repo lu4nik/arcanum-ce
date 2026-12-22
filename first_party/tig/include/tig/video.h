@@ -129,10 +129,28 @@ void tig_video_set_scale(int percent);
 void tig_video_set_max_fps(int fps);
 
 // Local experiment: an overlay drawn over the game world at present time
-// (weather). Called with pixels == NULL to ask whether it has anything to
-// draw; then with a copy of the frame (XRGB8888) to draw into. Interface
-// windows above the world are restored from the plain frame afterwards.
-typedef bool (*TigVideoWorldOverlayFunc)(uint32_t* pixels, int pitch_px, int width, int height);
+// (weather). It gives triangles in game coordinates, drawn at the screen's own
+// resolution after the upscaling filter, which would bend thin rain streaks.
+// Interface windows above the world are drawn again on top. Returns false when
+// there is nothing to draw. The arrays stay owned by the callback.
+typedef struct TigVideoOverlayVertex {
+    float x;
+    float y;
+    float r; // 0..1
+    float g;
+    float b;
+    float a;
+} TigVideoOverlayVertex;
+
+typedef struct TigVideoOverlay {
+    TigRect clip;
+    const TigVideoOverlayVertex* vertices;
+    int num_vertices;
+    const int* indices;
+    int num_indices;
+} TigVideoOverlay;
+
+typedef bool (*TigVideoWorldOverlayFunc)(TigVideoOverlay* overlay, int width, int height);
 void tig_video_set_world_overlay(TigVideoWorldOverlayFunc func);
 void tig_video_logical_size_for(int pixel_width, int pixel_height, int percent, int* width_ptr, int* height_ptr);
 bool tig_video_screen_pixels(int* width_ptr, int* height_ptr);

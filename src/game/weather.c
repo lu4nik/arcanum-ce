@@ -59,7 +59,7 @@ static int weather_mode = -1; // config value, or set by weather_cycle
 // Wind: horizontal drift per pixel of fall.
 static const float weather_slant = -0.14f;
 
-static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height);
+static bool weather_overlay(TigVideoOverlay* overlay, int width, int height);
 static void weather_sound_update(float intensity);
 static void weather_sound_exit(void);
 
@@ -326,16 +326,118 @@ static void weather_spawn(WeatherDrop* drop, double ox, double oy, int width, in
     drop->visible = weather_outdoor((int64_t)sx, (int64_t)sy);
 }
 
-static inline void weather_blend(uint32_t* p, uint32_t r, uint32_t g, uint32_t b, int a)
+// Rain and snow are drawn as triangles whose edges fade to nothing, so they
+// stay smooth at any screen scale.
+#define WEATHER_MAX_VERTICES 65536
+#define WEATHER_MAX_INDICES 262144
+
+static TigVideoOverlayVertex weather_vertices[WEATHER_MAX_VERTICES];
+static int weather_indices[WEATHER_MAX_INDICES];
+static int weather_num_vertices;
+static int weather_num_indices;
+static float weather_color[3];
+
+static bool weather_room(int vertices, int indices)
 {
-    uint32_t c = *p;
-    uint32_t cr = (c >> 16) & 0xFF;
-    uint32_t cg = (c >> 8) & 0xFF;
-    uint32_t cb = c & 0xFF;
-    cr += (uint32_t)(((int)r - (int)cr) * a / 256);
-    cg += (uint32_t)(((int)g - (int)cg) * a / 256);
-    cb += (uint32_t)(((int)b - (int)cb) * a / 256);
-    *p = (cr << 16) | (cg << 8) | cb;
+    return weather_num_vertices + vertices <= WEATHER_MAX_VERTICES
+        && weather_num_indices + indices <= WEATHER_MAX_INDICES;
+}
+
+static int weather_vertex(float x, float y, float alpha)
+{
+    TigVideoOverlayVertex* v = &(weather_vertices[weather_num_vertices]);
+
+    v->x = x;
+    v->y = y;
+    v->r = weather_color[0];
+    v->g = weather_color[1];
+    v->b = weather_color[2];
+    v->a = alpha;
+    return weather_num_vertices++;
+}
+
+static void weather_triangle(int a, int b, int c)
+{
+    weather_indices[weather_num_indices++] = a;
+    weather_indices[weather_num_indices++] = b;
+    weather_indices[weather_num_indices++] = c;
+}
+
+// A streak from the tail to the head, brightest along its middle.
+static void weather_draw_streak(float tx, float ty, float hx, float hy, float tail_alpha, float head_alpha)
+{
+    const float half = 0.9f;
+
+    if (!weather_room(6, 12)) {
+        return;
+    }
+
+    int tl = weather_vertex(tx - half, ty, 0.0f);
+    int tm = weather_vertex(tx, ty, tail_alpha);
+    int tr = weather_vertex(tx + half, ty, 0.0f);
+    int hl = weather_vertex(hx - half, hy, 0.0f);
+    int hm = weather_vertex(hx, hy, head_alpha);
+    int hr = weather_vertex(hx + half, hy, 0.0f);
+    weather_triangle(tl, tm, hm);
+    weather_triangle(tl, hm, hl);
+    weather_triangle(tm, tr, hr);
+    weather_triangle(tm, hr, hm);
+}
+
+static const float weather_circle[8][2] = {
+    { 1.0f, 0.0f },
+    { 0.7071f, 0.7071f },
+    { 0.0f, 1.0f },
+    { -0.7071f, 0.7071f },
+    { -1.0f, 0.0f },
+    { -0.7071f, -0.7071f },
+    { 0.0f, -1.0f },
+    { 0.7071f, -0.7071f },
+};
+
+// A soft round dot.
+static void weather_draw_dot(float x, float y, float radius, float alpha)
+{
+    if (!weather_room(9, 24)) {
+        return;
+    }
+
+    int centre = weather_vertex(x, y, alpha);
+    for (int k = 0; k < 8; k++) {
+        weather_vertex(x + weather_circle[k][0] * radius, y + weather_circle[k][1] * radius, 0.0f);
+    }
+    for (int k = 0; k < 8; k++) {
+        weather_triangle(centre, centre + 1 + k, centre + 1 + (k + 1) % 8);
+    }
+}
+
+// A thin flat ring on the ground.
+static void weather_draw_ring(float x, float y, float radius, float alpha)
+{
+    const float half = 0.7f;
+
+    if (!weather_room(24, 96)) {
+        return;
+    }
+
+    int first = weather_num_vertices;
+    for (int j = 0; j < 3; j++) {
+        float r = radius + (float)(j - 1) * half;
+        if (r < 0.0f) {
+            r = 0.0f;
+        }
+        for (int k = 0; k < 8; k++) {
+            weather_vertex(x + weather_circle[k][0] * r, y + weather_circle[k][1] * r * 0.5f, j == 1 ? alpha : 0.0f);
+        }
+    }
+    for (int j = 0; j < 2; j++) {
+        for (int k = 0; k < 8; k++) {
+            int a = first + j * 8 + k;
+            int b = first + j * 8 + (k + 1) % 8;
+            weather_triangle(a, b, b + 8);
+            weather_triangle(a, b + 8, a + 8);
+        }
+    }
 }
 
 static bool weather_query(int width, int height)
@@ -422,9 +524,9 @@ static bool weather_query(int width, int height)
 }
 
 // One snowflake: falls slowly, swaying, and lies on the ground for a moment.
-static void weather_draw_flake(WeatherDrop* drop, uint32_t* pixels, int pitch, int gx, int gy, float dt, double ox, double oy, int view_w, int view_h, int clip_x0, int clip_y0, int clip_x1, int clip_y1, uint32_t r, uint32_t g, uint32_t b)
+static void weather_draw_flake(WeatherDrop* drop, float gx, float gy, float dt, double ox, double oy, int view_w, int view_h)
 {
-    int a = drop->alpha;
+    float a = (float)drop->alpha / 256.0f;
 
     if (drop->splash > 0.0f) {
         drop->splash -= dt;
@@ -432,7 +534,7 @@ static void weather_draw_flake(WeatherDrop* drop, uint32_t* pixels, int pitch, i
             weather_spawn(drop, ox, oy, view_w, view_h, false);
             return;
         }
-        a = (int)((float)a * drop->splash / WEATHER_SNOW_LIE_TIME * 0.6f);
+        a = a * drop->splash / WEATHER_SNOW_LIE_TIME * 0.6f;
     } else {
         drop->height -= drop->speed * dt;
         drop->phase += dt * (1.6f + drop->speed * 0.01f);
@@ -448,41 +550,18 @@ static void weather_draw_flake(WeatherDrop* drop, uint32_t* pixels, int pitch, i
 
     // Sway and the wind's drift grow with the height above the ground.
     float sway = sinf(drop->phase) * (2.0f + drop->height * 0.03f);
-    int px = gx + (int)(sway + weather_slant * 2.0f * drop->height);
-    int py = gy - (int)drop->height;
-    int size = (int)drop->length;
+    float px = gx + sway + weather_slant * 2.0f * drop->height;
+    float py = gy - drop->height;
 
-    for (int dy = 0; dy < size; dy++) {
-        for (int dx = 0; dx < size; dx++) {
-            int x = px + dx;
-            int y = py + dy;
-            if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1) {
-                weather_blend(&pixels[y * pitch + x], r, g, b, a);
-            }
-        }
-    }
-    // A soft rim on the big flakes.
-    if (size > 1) {
-        static const int rim[4][2] = { { -1, 0 }, { 2, 1 }, { 0, -1 }, { 1, 2 } };
-        for (int k = 0; k < 4; k++) {
-            int x = px + rim[k][0];
-            int y = py + rim[k][1];
-            if (x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1) {
-                weather_blend(&pixels[y * pitch + x], r, g, b, a / 3);
-            }
-        }
-    }
+    weather_draw_dot(px, py, drop->length > 1.0f ? 2.25f : 1.1f, a);
 }
 
-static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height)
+static bool weather_overlay(TigVideoOverlay* overlay, int width, int height)
 {
     TigWindowData window_data;
 
-    if (pixels == NULL) {
-        return weather_query(width, height);
-    }
-
-    if (tig_window_data(weather_window, &window_data) != TIG_OK) {
+    if (!weather_query(width, height)
+        || tig_window_data(weather_window, &window_data) != TIG_OK) {
         return false;
     }
 
@@ -497,10 +576,6 @@ static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height)
     int view_y = window_data.rect.y;
     int view_w = window_data.rect.width;
     int view_h = window_data.rect.height;
-    int clip_x0 = view_x < 0 ? 0 : view_x;
-    int clip_y0 = view_y < 0 ? 0 : view_y;
-    int clip_x1 = view_x + view_w < width ? view_x + view_w : width;
-    int clip_y1 = view_y + view_h < height ? view_y + view_h : height;
 
     double ox;
     double oy;
@@ -525,9 +600,11 @@ static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height)
     // Drops pick up the outdoor light, so night rain is dark.
     tig_color_t ambient = light_get_outdoor_color();
     // Snow is whiter than rain.
-    uint32_t rr = (uint32_t)((weather_drops_snow ? 245 : 205) * tig_color_get_red(ambient) / 255);
-    uint32_t rg = (uint32_t)((weather_drops_snow ? 248 : 215) * tig_color_get_green(ambient) / 255);
-    uint32_t rb = (uint32_t)((weather_drops_snow ? 255 : 230) * tig_color_get_blue(ambient) / 255);
+    weather_color[0] = (weather_drops_snow ? 245.0f : 205.0f) * (float)tig_color_get_red(ambient) / 65025.0f;
+    weather_color[1] = (weather_drops_snow ? 248.0f : 215.0f) * (float)tig_color_get_green(ambient) / 65025.0f;
+    weather_color[2] = (weather_drops_snow ? 255.0f : 230.0f) * (float)tig_color_get_blue(ambient) / 65025.0f;
+    weather_num_vertices = 0;
+    weather_num_indices = 0;
 
     for (int index = 0; index < weather_num_drops; index++) {
         WeatherDrop* drop = &(weather_drops[index]);
@@ -541,7 +618,7 @@ static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height)
         }
 
         if (weather_drops_snow) {
-            weather_draw_flake(drop, pixels, pitch, view_x + (int)sx, view_y + (int)sy, dt, ox, oy, view_w, view_h, clip_x0, clip_y0, clip_x1, clip_y1, rr, rg, rb);
+            weather_draw_flake(drop, (float)(view_x + sx), (float)(view_y + sy), dt, ox, oy, view_w, view_h);
             continue;
         }
 
@@ -563,39 +640,28 @@ static bool weather_overlay(uint32_t* pixels, int pitch, int width, int height)
             continue;
         }
 
-        int gx = view_x + (int)sx;
-        int gy = view_y + (int)sy;
+        float gx = (float)(view_x + sx);
+        float gy = (float)(view_y + sy);
+        float a = (float)drop->alpha / 256.0f;
 
         if (drop->splash > 0.0f) {
             // A small ring of spray flattening out.
-            int a = (int)((float)drop->alpha * drop->splash / WEATHER_SPLASH_TIME);
-            int spread = 1 + (int)((1.0f - drop->splash / WEATHER_SPLASH_TIME) * 3.0f);
-            int pts[4][2] = { { -spread, 0 }, { spread, 0 }, { 0, -1 }, { -spread / 2, -1 } };
-            for (int k = 0; k < 4; k++) {
-                int px = gx + pts[k][0];
-                int py = gy + pts[k][1];
-                if (px >= clip_x0 && px < clip_x1 && py >= clip_y0 && py < clip_y1) {
-                    weather_blend(&pixels[py * pitch + px], rr, rg, rb, a);
-                }
-            }
+            float k = drop->splash / WEATHER_SPLASH_TIME;
+            weather_draw_ring(gx, gy, 1.0f + (1.0f - k) * 3.0f, a * k);
             continue;
         }
 
         // Streak from the tail (up the path) to the head.
-        float hx = (float)gx + weather_slant * drop->height;
-        float hy = (float)gy - drop->height;
-        int steps = (int)drop->length;
-        for (int k = 0; k <= steps; k++) {
-            float t = (float)k / (float)steps; // 0 tail .. 1 head
-            int px = (int)(hx + weather_slant * drop->length * (1.0f - t));
-            int py = (int)(hy - drop->length * (1.0f - t));
-            if (px < clip_x0 || px >= clip_x1 || py < clip_y0 || py >= clip_y1) {
-                continue;
-            }
-            weather_blend(&pixels[py * pitch + px], rr, rg, rb, (int)((float)drop->alpha * (0.25f + 0.75f * t)));
-        }
+        float hx = gx + weather_slant * drop->height;
+        float hy = gy - drop->height;
+        weather_draw_streak(hx + weather_slant * drop->length, hy - drop->length, hx, hy, a * 0.25f, a);
     }
 
+    overlay->clip = window_data.rect;
+    overlay->vertices = weather_vertices;
+    overlay->num_vertices = weather_num_vertices;
+    overlay->indices = weather_indices;
+    overlay->num_indices = weather_num_indices;
     return true;
 }
 
