@@ -569,6 +569,15 @@ int tig_art_blit(TigArtBlitInfo* blit_info)
         }
     }
 
+    // CE: See-through walls and roofs are blended half and half. The original
+    // did that on 3D cards only; its software path drew every other pixel
+    // instead, and that checkerboard turns into noise when upscaled.
+    if ((mut_art_blit_info.flags & (TIG_ART_BLT_BLEND_ALPHA_STIPPLE_D | TIG_ART_BLT_BLEND_ALPHA_STIPPLE_S)) != 0) {
+        mut_art_blit_info.flags &= ~TIG_ART_BLT_BLEND_ALPHA_ANY;
+        mut_art_blit_info.flags |= TIG_ART_BLT_BLEND_ALPHA_CONST;
+        mut_art_blit_info.alpha[0] = 128;
+    }
+
     if (sub_505940(mut_art_blit_info.flags, &(vb_blit_info.flags)) == TIG_OK
         && sub_520FB0(mut_art_blit_info.dst_video_buffer, vb_blit_info.flags) == TIG_OK
         && art_get_video_buffer(cache_entry_index, mut_art_blit_info.art_id, &video_buffer) == TIG_OK) {
