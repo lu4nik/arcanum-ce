@@ -98,6 +98,7 @@ void gamelib_modlist_create(GameModuleList* module_list, int type);
 void gamelib_modlist_destroy(GameModuleList* module_list);
 bool gamelib_mod_load(const char* path);
 bool gamelib_mod_guid_get(TigGuid* guid_ptr);
+bool gamelib_mod_map_guid_get(const char* map_name, TigGuid* guid_ptr);
 void gamelib_mod_unload(void);
 bool gamelib_in_reset(void);
 int gamelib_cheat_level_get(void);

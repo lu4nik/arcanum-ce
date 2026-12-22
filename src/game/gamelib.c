@@ -756,6 +756,69 @@ bool gamelib_mod_guid_get(TigGuid* guid_ptr)
     return true;
 }
 
+static void gamelib_guid_mix(TigGuid* guid, const void* data, size_t size)
+{
+    uint64_t hash = 14695981039346656037ull;
+    size_t index;
+
+    // FNV-1a over the GUID so far and the new data, folded back into the GUID.
+    for (index = 0; index < sizeof(*guid); index++) {
+        hash = (hash ^ ((const uint8_t*)guid)[index]) * 1099511628211ull;
+    }
+    for (index = 0; index < size; index++) {
+        hash = (hash ^ ((const uint8_t*)data)[index]) * 1099511628211ull;
+    }
+    for (index = 0; index < sizeof(*guid); index++) {
+        ((uint8_t*)guid)[index] ^= (uint8_t)(hash >> ((index % 8) * 8));
+        if (index == 7) {
+            hash *= 1099511628211ull;
+        }
+    }
+}
+
+static void gamelib_guid_mix_file(TigGuid* guid, const char* name, const TigFileInfo* info)
+{
+    uint64_t values[2] = { (uint64_t)info->size, (uint64_t)info->modify_time };
+
+    gamelib_guid_mix(guid, name, strlen(name));
+    gamelib_guid_mix(guid, values, sizeof(values));
+}
+
+// CE: Identifies everything a map's objects are read from: the module, its
+// patches and loose .mob files.
+bool gamelib_mod_map_guid_get(const char* map_name, TigGuid* guid_ptr)
+{
+    char path[TIG_MAX_PATH];
+    TigFileInfo info;
+    TigFileList file_list;
+    unsigned int file_index;
+    int index;
+
+    if (!gamelib_mod_guid_get(guid_ptr)) {
+        return false;
+    }
+
+    if (gamelib_mod_dat_path[0] != '\0' && tig_file_exists(gamelib_mod_dat_path, &info)) {
+        gamelib_guid_mix_file(guid_ptr, "dat", &info);
+    }
+
+    for (index = 0; index < GAMELIB_MAX_PATCH_COUNT; index++) {
+        if (gamelib_mod_patch_paths[index][0] != '\0' && tig_file_exists(gamelib_mod_patch_paths[index], &info)) {
+            snprintf(path, sizeof(path), "patch%d", index);
+            gamelib_guid_mix_file(guid_ptr, path, &info);
+        }
+    }
+
+    snprintf(path, sizeof(path), "%s\\maps\\%s\\*.mob", gamelib_mod_dir_path, map_name);
+    tig_file_list_create(&file_list, path);
+    for (file_index = 0; file_index < file_list.count; file_index++) {
+        gamelib_guid_mix_file(guid_ptr, file_list.entries[file_index].path, &(file_list.entries[file_index]));
+    }
+    tig_file_list_destroy(&file_list);
+
+    return true;
+}
+
 // 0x402C60
 void gamelib_mod_unload(void)
 {

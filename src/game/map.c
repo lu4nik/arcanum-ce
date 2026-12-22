@@ -1064,7 +1064,10 @@ bool map_preprocess_mobile(const char* name)
     unsigned int index;
     int64_t obj;
 
-    if (!gamelib_mod_guid_get(&guid)) {
+    // CE: The original compares the GUID of the module's .dat only, so a cache
+    // made before a patch was installed stayed in use: the patch's changes to
+    // the maps never showed, and saves from an up-to-date game did not load.
+    if (!gamelib_mod_map_guid_get(name, &guid)) {
         tig_debug_printf("Attempt to retrieve mod GUID when no mod is loaded\n");
         return true;
     }
