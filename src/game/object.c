@@ -510,6 +510,25 @@ static inline bool object_render_check_rotation(int64_t obj)
         && rot != 7;
 }
 
+// Local experiment (lit25d): trees and plants sway in the wind.
+static bool object_art_is_foliage(tig_art_id_t art_id)
+{
+    if (tig_art_type(art_id) != TIG_ART_TYPE_SCENERY) {
+        return false;
+    }
+
+    switch (tig_art_scenery_id_type_get(art_id)) {
+    case TIG_ART_SCENERY_TYPE_TREES_LARGE:
+    case TIG_ART_SCENERY_TYPE_TREES_MEDIUM:
+    case TIG_ART_SCENERY_TYPE_TREES_SMALL:
+    case TIG_ART_SCENERY_TYPE_TREES_DEAD:
+    case TIG_ART_SCENERY_TYPE_PLANTS:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // 0x43B390
 void object_draw(GameDrawInfo* draw_info)
 {
@@ -948,6 +967,9 @@ void object_draw(GameDrawInfo* draw_info)
                                                                         int h = eye_candy_rect.height;
                                                                         int weight = h < 36 ? 3 : (h < 64 ? 2 : (h < 100 ? 1 : 0));
                                                                         object_lit_cls |= weight << TIG_LIT25D_SHADOW_SHIFT;
+                                                                        if (object_art_is_foliage(art_blit_info.art_id)) {
+                                                                            object_lit_cls |= TIG_LIT25D_FOLIAGE;
+                                                                        }
                                                                     }
                                                                     if (tig_art_tile_id_type_get(tile_art_id_at(loc)) == 0) {
                                                                         object_lit_cls |= TIG_LIT25D_INDOOR;

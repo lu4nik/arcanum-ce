@@ -11,7 +11,7 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
     ivec4 u_iparams;  // x = origin, y = mode, z = lights | shadowed lights << 8
     vec4 u_hd;        // HD tiles: x, y = a tile's top-left (G-buffer), z = scale, w = layers
     vec4 u_lpos[64];  // x, y (G-buffer), z, radius
-    vec4 u_lcol[64];  // rgb, a = flicker
+    vec4 u_lcol[64];  // rgb, a = flicker + 1 (visible flame) + 2 (in a building)
     vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096), w unused
 };
 #define u_origin u_iparams.x
@@ -403,22 +403,6 @@ float critter_shadow(vec3 g, vec3 l, float j) {
     return hit;
 }
 
-// Fire: a few embers rising from the flame and drifting with the wind.
-vec3 fire_embers(vec2 qf, vec2 flame, vec2 seed) {
-    vec3 c = vec3(0.0);
-    for (int j = 0; j < 5; j++) {
-        float h1 = fract(sin(dot(seed + float(j) * 7.13, vec2(12.9898, 78.233))) * 43758.5453);
-        float h2 = fract(h1 * 17.31 + 0.27);
-        float period = 1.8 + h1 * 1.4;
-        float t = fract(u_time / period + h2);
-        vec2 pos = flame + vec2((h1 - 0.5) * 12.0 + wind_dir().x * t * 28.0 + sin(t * 9.0 + h2 * 20.0) * 3.0,
-            -6.0 - t * (40.0 + h2 * 30.0));
-        vec2 d = qf - pos;
-        float fade = smoothstep(0.0, 0.1, t) * (1.0 - t) * (1.0 - t);
-        c += vec3(1.0, 0.6, 0.2) * exp(-dot(d, d) / 2.2) * fade * 1.4;
-    }
-    return c;
-}
 // Fire: a thin smoke plume above the flame, bent by the wind.
 float fire_smoke(vec2 qf, vec2 flame) {
     vec2 v = qf - flame;
@@ -474,7 +458,9 @@ void main() {
     wind_wp.y *= 2.0;
     float gust = wind_gust(wind_wp);
     if ((u_skip & 256) == 0 && !indoor) {
-        if (cls == 1u) {
+        // Trees and plants only: a green sign or the yellow glass of a street
+        // lamp has a leaf's colour too.
+        if (cls == 1u && ((texelFetch(u_gbuf, q, 0).r >> 24) & 1u) != 0u) {
             src = wind_foliage(p, q, code, src);
             leaf = leaf_of(src);
         }
@@ -634,20 +620,20 @@ void main() {
     }
     float smoke = 0.0;
     for (int i = 0; i < u_num_lights; i++) {
-        // Only lamps with a visible flame (alpha >= 1) glow in the air; the
+        int lflags = int(u_lcol[i].a);
+        // Only lamps with a visible flame glow in the air; the
         // game also has invisible light sources for mood.
-        if (u_lcol[i].a < 1.0) continue;
+        if ((lflags & 1) == 0) continue;
         vec4 lp = u_lpos[i];
         vec2 flame = vec2(lp.x, lp.y - lp.z);
         vec2 dd = vec2(q) - flame;
         float r2 = dot(dd, dd);
         glow += u_lcol[i].rgb * (exp(-r2 / 260.0) * 0.35 + exp(-r2 / 2400.0) * 0.12) * (0.35 + 0.65 * u_night);
-        // Open flames (warm and flickering, not gas lamps) throw embers and,
-        // outdoors, a little smoke (ARCANUM_LIT25D_SKIP bit 1024 off).
-        bool fire = fract(u_lcol[i].a) > 0.05 && u_lcol[i].r > u_lcol[i].b + 0.15;
-        if (fire && (u_skip & 1024) == 0 && r2 < 160.0 * 160.0) {
-            glow += fire_embers(vec2(q), flame, floor(flame + u_weather.yz) * 0.01) * (0.5 + 0.5 * u_night);
-            if (!indoor || cls == 3u || cls == 4u) smoke = max(smoke, fire_smoke(vec2(q), flame));
+        // Open flames outdoors (warm and flickering, not gas lamps) give a
+        // little smoke (ARCANUM_LIT25D_SKIP bit 1024 off).
+        bool fire = (lflags & 2) == 0 && fract(u_lcol[i].a) > 0.05 && u_lcol[i].r > u_lcol[i].b + 0.15;
+        if (fire && (u_skip & 1024) == 0 && r2 < 200.0 * 200.0 && (!indoor || cls == 3u || cls == 4u)) {
+            smoke = max(smoke, fire_smoke(vec2(q), flame));
         }
         // In fog every lamp wears a wide halo.
         if (u_fog > 0.0 && (!indoor || cls == 3u || cls == 4u) && !(cls != 0u && ((code >> 21) & 1u) != 0u)) {

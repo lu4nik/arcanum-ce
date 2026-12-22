@@ -491,6 +491,21 @@ static bool lit_roof_at(int x, int y)
     return ((code >> 16) & 15u) == TIG_LIT25D_CLASS_ROOF;
 }
 
+// Does a wall nearer to the viewer hide this G-buffer pixel of a lamp that
+// stands at ground_y? (See-through walls are not in the G-buffer.)
+static bool lit_wall_hides(int x, int y, float ground_y)
+{
+    if (lit_frame.gbuf == NULL || x < 0 || y < 0 || x >= lit_frame.width || y >= lit_frame.height) {
+        return false;
+    }
+    uint32_t code = lit_frame.gbuf[(size_t)y * (size_t)lit_frame.gbuf_pitch + (size_t)x];
+    if (((code >> 16) & 15u) != TIG_LIT25D_CLASS_WALL) {
+        return false;
+    }
+    int anchor = (int16_t)(uint16_t)((code & 0xFFFFu) + (uint32_t)lit_frame.origin_y);
+    return (float)anchor > ground_y + 24.0f;
+}
+
 static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
 {
     for (int i = 0; i < lit_frame.num_lights && i < TIG_LIT25D_MAX_LIGHTS; i++) {
@@ -558,14 +573,15 @@ static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
             memo->flame = flame;
             memo->used = true;
         }
+        bool hidden = flame && lit_wall_hides((int)l->x, (int)l->y - best_k, l->y);
         if (flame && best_k >= 14) {
             l->z = (float)best_k;
         } else {
             l->z = 55.0f;
             l->y += 55.0f;
         }
-        if (flame) {
-            l->flicker += 1.0f; // halo flag, read as alpha >= 1 in the shader
+        if (flame && !hidden) {
+            l->flicker += 1.0f; // halo flag, bit 0 of alpha's whole part
         }
     }
 }
@@ -670,7 +686,7 @@ static void lit_fill_uniforms(void)
         u->lcol[i * 4 + 0] = l->r;
         u->lcol[i * 4 + 1] = l->g;
         u->lcol[i * 4 + 2] = l->b;
-        u->lcol[i * 4 + 3] = l->flicker;
+        u->lcol[i * 4 + 3] = l->flicker + (l->indoor ? 2.0f : 0.0f);
     }
 }
 

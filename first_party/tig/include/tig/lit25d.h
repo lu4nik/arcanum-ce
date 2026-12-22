@@ -32,6 +32,9 @@ extern "C" {
 // 22-23: 0 full .. 3 faint). Walls: bit 22 marks natural rock (caves).
 #define TIG_LIT25D_SHADOW_SHIFT 6
 #define TIG_LIT25D_NATURAL_WALL 64
+// Objects: trees and plants, which sway in the wind (bit 24; characters keep
+// their normals there).
+#define TIG_LIT25D_FOLIAGE 256
 // Floor codes: water tile / edge tile that is partly water.
 #define TIG_LIT25D_WATER_ALL (1u << 21)
 #define TIG_LIT25D_WATER_EDGE (1u << 22)
@@ -47,6 +50,7 @@ typedef struct TigLit25dLight {
     float g;
     float b;
     float flicker; // 0 = steady, ~0.1 = flame
+    bool indoor; // stands in a building: a fire there gives no smoke
 } TigLit25dLight;
 
 typedef struct TigLit25dFrame {

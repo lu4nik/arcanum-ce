@@ -10,6 +10,7 @@
 #include "game/roof.h"
 #include "game/sector.h"
 #include "game/sector_block_list.h"
+#include "game/tile.h"
 #include "game/timeevent.h"
 #include "game/weather.h"
 
@@ -252,7 +253,7 @@ void lit25d_blit(const TigArtBlitInfo* blit_info, int anchor_y, int cls)
 
     // Anchors are stored in G-buffer coordinates, like the pixels themselves
     // (the buffer starts LIT25D_MARGIN above and left of the window).
-    code = ((uint32_t)(anchor_y + LIT25D_MARGIN - lit25d_origin_y) & 0xFFFFu) | ((uint32_t)(cls & 255) << TIG_LIT25D_CLASS_SHIFT);
+    code = ((uint32_t)(anchor_y + LIT25D_MARGIN - lit25d_origin_y) & 0xFFFFu) | ((uint32_t)(cls & 511) << TIG_LIT25D_CLASS_SHIFT);
     for (int i = 0; i < 256; i++) {
         lit25d_palette.colors[i] = code;
     }
@@ -527,9 +528,10 @@ static bool lit25d_provide(TigLit25dFrame* frame)
             l->b = (float)b / 255.0f;
             // Warm lights are flames (torches, candles, gas): they breathe.
             l->flicker = r > b + 40 ? 0.09f : 0.02f;
+            l->indoor = tig_art_tile_id_type_get(tile_art_id_at(light->loc)) == 0;
             // A light someone carries (a miner's helmet lamp, a lantern) is
-            // no open fire: it breathes a little but throws no embers or
-            // smoke (the shader takes flicker > 0.05 for a fire).
+            // no open fire: it breathes a little but gives no smoke (the
+            // shader takes flicker > 0.05 for a fire).
             if (light->obj != OBJ_HANDLE_NULL
                 && (obj_type_is_critter(obj_field_int32_get(light->obj, OBJ_F_TYPE))
                     || obj_type_is_item(obj_field_int32_get(light->obj, OBJ_F_TYPE)))
@@ -731,6 +733,9 @@ static void lit25d_add_emitters(TigLit25dFrame* frame, int num_static)
         l->g = (float)g / 255.0f * 0.9f;
         l->b = (float)b / 255.0f * 0.9f;
         l->flicker = 0.12f;
+        int64_t loc;
+        l->indoor = location_at((int64_t)cx - LIT25D_MARGIN, (int64_t)gy - LIT25D_MARGIN, &loc)
+            && tig_art_tile_id_type_get(tile_art_id_at(loc)) == 0;
     }
 }
 
