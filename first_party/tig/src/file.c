@@ -2148,6 +2148,30 @@ bool tig_file_is_directory(const char* path)
     return tig_file_is_directory_native(native_path);
 }
 
+// Local tweak: the real folder (native UTF-8 path) a game folder is written to:
+// the first directory repository that has it, as in `tig_file_fopen`.
+bool tig_file_native_directory(const char* path, char* native, size_t size)
+{
+    char native_path[TIG_MAX_PATH];
+    TigFileRepository* repo;
+    SDL_PathInfo info;
+
+    strcpy(native_path, path);
+    compat_windows_path_to_native(native_path);
+
+    for (repo = tig_file_repositories_head; repo != NULL; repo = repo->next) {
+        if ((repo->type & TIG_FILE_REPOSITORY_DIRECTORY) != 0) {
+            compat_join_path(native, size, repo->path, native_path);
+            compat_resolve_path(native);
+            if (SDL_GetPathInfo(native, &info) && info.type == SDL_PATHTYPE_DIRECTORY) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 bool tig_file_archive(const char* dst, const char* src)
 {
     char native_dst[TIG_MAX_PATH];

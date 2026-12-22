@@ -53,6 +53,7 @@
 #include "game/reputation.h"
 #include "game/roof.h"
 #include "game/rumor.h"
+#include "game/save_sync.h"
 #include "game/script.h"
 #include "game/script_name.h"
 #include "game/sector.h"
@@ -1099,7 +1100,60 @@ bool gamelib_save(const char* name, const char* description)
     duration = tig_timer_elapsed(start_time);
     tig_debug_printf("gamelib_save(): Save Complete.  Total time: %d ms.\n", duration);
 
+    gamelib_sync_saves(name);
+
     return true;
+}
+
+static void gamelib_sync_saves_log(const char* str)
+{
+    tig_debug_printf("Save sync: %s\n", str);
+}
+
+// Local tweak: keep the saves in step with the folder set by `SaveSync` in
+// HighRes/config.ini. `name` limits it to one slot, NULL = all of them. Every
+// module has its own folder there, since slot numbers repeat between modules.
+void gamelib_sync_saves(const char* name)
+{
+    const char* root = highres_config_get()->save_sync;
+    char save_dir[TIG_MAX_PATH];
+    char shared_dir[1024];
+    SDL_PathInfo info;
+    SaveSyncResult result;
+    tig_timestamp_t start_time;
+
+    if (root[0] == '\0' || !gamelib_mod_loaded) {
+        return;
+    }
+
+    tig_timer_now(&start_time);
+
+    // The folder itself is never created: when it is missing, the program that
+    // carries it is most likely not running.
+    if (!SDL_GetPathInfo(root, &info) || info.type != SDL_PATHTYPE_DIRECTORY) {
+        tig_debug_printf("Save sync: no folder %s\n", root);
+        return;
+    }
+
+    SDL_snprintf(shared_dir, sizeof(shared_dir), "%s/%s", root, gamelib_current_module_name);
+    if (!SDL_GetPathInfo(shared_dir, &info)) {
+        SDL_CreateDirectory(shared_dir);
+    }
+
+    save_sync_set_log_func(gamelib_sync_saves_log);
+    if (!tig_file_native_directory("Save", save_dir, sizeof(save_dir))
+        || !save_sync_run(save_dir, shared_dir, name, &result)) {
+        tig_debug_printf("Save sync: cannot use %s\n", shared_dir);
+        return;
+    }
+
+    tig_debug_printf("Save sync: %d sent, %d received, %d renumbered, %d on the way, %d failed, %d ms\n",
+        result.sent,
+        result.received,
+        result.renumbered,
+        result.waiting,
+        result.failed,
+        tig_timer_elapsed(start_time));
 }
 
 // 0x403410

@@ -416,6 +416,9 @@ int main(int argc, char** argv)
         return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
 
+    // Local tweak: bring in saves made on another computer.
+    gamelib_sync_saves(NULL);
+
     if (!gameuilib_mod_load()) {
         tig_debug_printf("Error loading UI module data\n");
         // FIXME: Missing graceful shutdown sequence.

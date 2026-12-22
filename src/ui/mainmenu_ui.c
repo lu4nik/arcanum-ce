@@ -2230,6 +2230,7 @@ void mainmenu_ui_load_game_create(void)
     if (dword_64C37C) {
         gamelib_savelist_create_module(dword_64C37C, &mainmenu_ui_gsl);
     } else {
+        gamelib_sync_saves(NULL);
         gamelib_savelist_create(&mainmenu_ui_gsl);
     }
 
@@ -2960,6 +2961,7 @@ void mainmenu_ui_save_game_create(void)
     window = main_menu_window_info[mainmenu_ui_window_type];
 
     sub_542200();
+    gamelib_sync_saves(NULL);
     gamelib_savelist_create(&mainmenu_ui_gsl);
     gamelib_savelist_sort(&mainmenu_ui_gsl, GAME_SAVE_LIST_ORDER_DATE, false);
     mainmenu_ui_textedit_buffer[0] = '\0';

@@ -27,6 +27,14 @@ smoothing filters. For smoothing pick ScaleFX (needs Direct3D 12 or Vulkan;
 restart the game once after choosing it); xBR/xBRZ run on the CPU and are
 slow. Debug log: %APPDATA%\arcanum-ce\logs\arcanum-ce.log.
 
+Saves on several computers: put SaveSync=<folder> into HighRes\config.ini on
+each of them, the folder being one that Google Drive, iCloud, Syncthing or the
+like carries between them (set it to "available offline"). The game itself
+does not go online. The newer save goes over; if two computers made different
+saves under one number, both are kept, one under a new number. Replaced saves
+are kept in Save\sync-backup (the last 20). Deleting a save does not delete it
+on the other computer.
+
 What the fork adds over upstream CE (see the repository for details):
 - Engine bug fixes: 50 places where CE behaved differently from the original
   exe (dialogue conditions, script actions, combat criticals, AI, items,

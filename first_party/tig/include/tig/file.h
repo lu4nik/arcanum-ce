@@ -38,6 +38,7 @@ bool tig_file_rmdir(const char* path);
 bool tig_file_empty_directory(const char* path);
 bool tig_file_is_empty_directory(const char* path);
 bool tig_file_is_directory(const char* path);
+bool tig_file_native_directory(const char* path, char* native, size_t size); // Local tweak
 bool tig_file_copy_directory(const char* dst, const char* src);
 bool tig_file_archive(const char* dst, const char* src);
 bool tig_file_unarchive(const char* src, const char* dst);

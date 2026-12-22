@@ -110,6 +110,7 @@ void gamelib_renderlock_release(void);
 void gamelib_clear_screen(void);
 const char* gamelib_current_module_name_get(void);
 void gamelib_current_mode_name_set(const char* name);
+void gamelib_sync_saves(const char* name); // Local tweak
 bool gamelib_save(const char* name, const char* description);
 bool gamelib_load(const char* name);
 bool gamelib_delete(const char* name);

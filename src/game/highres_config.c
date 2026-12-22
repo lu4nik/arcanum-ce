@@ -8,10 +8,13 @@
 
 #include <SDL3/SDL.h>
 
+#include "tig/compat.h"
+
 static void highres_config_reset(void);
 static void highres_config_parse_line(char* line);
 static void highres_config_trim(char** start_ptr, char** end_ptr);
 static bool highres_config_parse_int(const char* str, int* value_ptr);
+static void highres_config_set_save_sync(const char* str);
 
 static HighResConfig highres_config;
 
@@ -40,6 +43,11 @@ void highres_config_load(void)
         highres_config.intro = false;
     }
 
+    // Local test hook: ARCANUM_SAVE_SYNC overrides "SaveSync".
+    if (SDL_getenv("ARCANUM_SAVE_SYNC") != NULL) {
+        highres_config_set_save_sync(SDL_getenv("ARCANUM_SAVE_SYNC"));
+    }
+
     // Local test hook: ARCANUM_BACKDROP=0/1 overrides "Backdrop".
     if (SDL_getenv("ARCANUM_BACKDROP") != NULL) {
         highres_config.backdrop = SDL_atoi(SDL_getenv("ARCANUM_BACKDROP")) != 0;
@@ -63,6 +71,7 @@ void highres_config_reset(void)
     highres_config.smooth_ui = true;
     highres_config.lighting = false;
     highres_config.weather = 0;
+    highres_config.save_sync[0] = '\0';
     highres_config.backdrop = true;
     highres_config.renderer = 0;
     highres_config.wheel_scroll = 24;
@@ -116,6 +125,12 @@ void highres_config_parse_line(char* line)
     value_end = value_start + strlen(value_start);
     highres_config_trim(&value_start, &value_end);
     *value_end = '\0';
+
+    // The only key that is not a number.
+    if (SDL_strcasecmp(key_start, "SaveSync") == 0) {
+        highres_config_set_save_sync(value_start);
+        return;
+    }
 
     if (!highres_config_parse_int(value_start, &value)) {
         return;
@@ -172,6 +187,39 @@ void highres_config_parse_line(char* line)
     } else if (SDL_strcasecmp(key_start, "GamepadPanSpeed") == 0) {
         highres_config.gamepad_pan_speed = value > 0 ? value : 1100;
     }
+}
+
+// Quotes around the path and "~/" for the home folder are fine; "0" is off,
+// like everywhere else in this file.
+void highres_config_set_save_sync(const char* str)
+{
+    char* path = highres_config.save_sync;
+    size_t size = sizeof(highres_config.save_sync);
+    const char* home;
+    size_t len;
+
+    if (*str == '"') {
+        str++;
+    }
+
+    if (str[0] == '~' && (str[1] == '/' || str[1] == '\\')) {
+        home = SDL_GetUserFolder(SDL_FOLDER_HOME);
+        SDL_snprintf(path, size, "%s%s", home != NULL ? home : "", home != NULL ? str + 2 : str);
+    } else {
+        SDL_snprintf(path, size, "%s", str);
+    }
+
+    len = strlen(path);
+    while (len > 1 && (path[len - 1] == '"' || path[len - 1] == '/' || path[len - 1] == '\\')) {
+        path[--len] = '\0';
+    }
+
+    if (strcmp(path, "0") == 0) {
+        path[0] = '\0';
+    }
+
+    // Notepad on an older Windows saves in cp1251.
+    compat_cp1251_to_utf8(path, size);
 }
 
 void highres_config_trim(char** start_ptr, char** end_ptr)
