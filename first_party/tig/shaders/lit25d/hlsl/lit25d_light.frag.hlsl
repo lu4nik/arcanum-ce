@@ -1,17 +1,18 @@
-static const float4 _1122[7] = { float4(11.0f, 7.0f, 0.550000011920928955078125f, 1.0f), float4(-8.0f, 13.0f, 0.430000007152557373046875f, 0.800000011920928955078125f), float4(5.0f, -17.0f, 0.37000000476837158203125f, 0.550000011920928955078125f), float4(37.0f, -21.0f, 1.2999999523162841796875f, 0.300000011920928955078125f), float4(-29.0f, -41.0f, 1.7000000476837158203125f, 0.25f), float4(67.0f, 53.0f, 2.400000095367431640625f, 0.119999997317790985107421875f), float4(-83.0f, 31.0f, 2.900000095367431640625f, 0.100000001490116119384765625f) };
-static const float _1573[4] = { 7.0f, 15.0f, 27.0f, 42.0f };
+static const float4 _1128[7] = { float4(11.0f, 7.0f, 0.550000011920928955078125f, 1.0f), float4(-8.0f, 13.0f, 0.430000007152557373046875f, 0.800000011920928955078125f), float4(5.0f, -17.0f, 0.37000000476837158203125f, 0.550000011920928955078125f), float4(37.0f, -21.0f, 1.2999999523162841796875f, 0.300000011920928955078125f), float4(-29.0f, -41.0f, 1.7000000476837158203125f, 0.25f), float4(67.0f, 53.0f, 2.400000095367431640625f, 0.119999997317790985107421875f), float4(-83.0f, 31.0f, 2.900000095367431640625f, 0.100000001490116119384765625f) };
+static const float _1579[4] = { 7.0f, 15.0f, 27.0f, 42.0f };
 
 cbuffer LitUniforms : register(b0, space3)
 {
-    int4 _180_u_rect : packoffset(c0);
-    float4 _180_u_sundir : packoffset(c1);
-    float4 _180_u_grade : packoffset(c2);
-    float4 _180_u_params : packoffset(c3);
-    int4 _180_u_iparams : packoffset(c4);
-    float4 _180_u_hd : packoffset(c5);
-    float4 _180_u_lpos[64] : packoffset(c6);
-    float4 _180_u_lcol[64] : packoffset(c70);
-    float4 _180_u_weather : packoffset(c134);
+    int4 _186_u_rect : packoffset(c0);
+    float4 _186_u_sundir : packoffset(c1);
+    float4 _186_u_grade : packoffset(c2);
+    float4 _186_u_params : packoffset(c3);
+    int4 _186_u_iparams : packoffset(c4);
+    float4 _186_u_hd : packoffset(c5);
+    float4 _186_u_lpos[64] : packoffset(c6);
+    float4 _186_u_lcol[64] : packoffset(c70);
+    float4 _186_u_weather : packoffset(c134);
+    float4 _186_u_candle[64] : packoffset(c135);
 };
 
 Texture2D<uint4> u_gbuf : register(t1, space2);
@@ -69,35 +70,35 @@ uint2 spvTextureSize(Texture2D<float4> Tex, uint Level, out uint Param)
 
 uint code_at(int2 q)
 {
-    bool _159 = q.x < 0;
-    bool _167;
-    if (!_159)
+    bool _165 = q.x < 0;
+    bool _173;
+    if (!_165)
     {
-        _167 = q.y < 0;
+        _173 = q.y < 0;
     }
     else
     {
-        _167 = _159;
+        _173 = _165;
     }
-    bool _186;
-    if (!_167)
+    bool _192;
+    if (!_173)
     {
-        _186 = q.x >= _180_u_rect.z;
+        _192 = q.x >= _186_u_rect.z;
     }
     else
     {
-        _186 = _167;
+        _192 = _173;
     }
-    bool _196;
-    if (!_186)
+    bool _202;
+    if (!_192)
     {
-        _196 = q.y >= _180_u_rect.w;
+        _202 = q.y >= _186_u_rect.w;
     }
     else
     {
-        _196 = _186;
+        _202 = _192;
     }
-    if (_196)
+    if (_202)
     {
         return 4294967295u;
     }
@@ -106,59 +107,59 @@ uint code_at(int2 q)
 
 bool roofed_at(int2 q)
 {
-    bool _224 = q.x < 0;
-    bool _231;
-    if (!_224)
+    bool _230 = q.x < 0;
+    bool _237;
+    if (!_230)
     {
-        _231 = q.y < 0;
+        _237 = q.y < 0;
     }
     else
     {
-        _231 = _224;
+        _237 = _230;
     }
-    bool _240;
-    if (!_231)
+    bool _246;
+    if (!_237)
     {
-        _240 = q.x >= _180_u_rect.z;
+        _246 = q.x >= _186_u_rect.z;
     }
     else
     {
-        _240 = _231;
+        _246 = _237;
     }
-    bool _249;
-    if (!_240)
+    bool _255;
+    if (!_246)
     {
-        _249 = q.y >= _180_u_rect.w;
+        _255 = q.y >= _186_u_rect.w;
     }
     else
     {
-        _249 = _240;
+        _255 = _246;
     }
-    if (_249)
+    if (_255)
     {
         return false;
     }
     uint r = u_gbuf.Load(int3(q, 0)).x;
-    bool _260 = r != 4294967295u;
-    bool _267;
-    if (_260)
+    bool _266 = r != 4294967295u;
+    bool _273;
+    if (_266)
     {
-        _267 = (r >> uint(31)) != 0u;
+        _273 = (r >> uint(31)) != 0u;
     }
     else
     {
-        _267 = _260;
+        _273 = _266;
     }
-    bool _274;
-    if (_267)
+    bool _280;
+    if (_273)
     {
-        _274 = ((r >> uint(16)) & 15u) != 2u;
+        _280 = ((r >> uint(16)) & 15u) != 2u;
     }
     else
     {
-        _274 = _267;
+        _280 = _273;
     }
-    return _274;
+    return _280;
 }
 
 uint cls_of(uint c)
@@ -184,7 +185,7 @@ float ign(float2 p)
 
 float2 wind_dir()
 {
-    float a = 0.3499999940395355224609375f + (0.5f * sin(_180_u_params.z * 0.0130000002682209014892578125f));
+    float a = 0.3499999940395355224609375f + (0.5f * sin(_186_u_params.z * 0.0130000002682209014892578125f));
     return float2(cos(a), sin(a));
 }
 
@@ -201,26 +202,26 @@ float fog_noise(float2 p, float period)
     f = (f * f) * (3.0f.xx - (f * 2.0f));
     float2 param = i;
     float param_1 = period;
-    float _1015 = fog_hash(param, param_1);
-    float a = _1015;
+    float _1021 = fog_hash(param, param_1);
+    float a = _1021;
     float2 param_2 = i + float2(1.0f, 0.0f);
     float param_3 = period;
-    float _1023 = fog_hash(param_2, param_3);
-    float b = _1023;
+    float _1029 = fog_hash(param_2, param_3);
+    float b = _1029;
     float2 param_4 = i + float2(0.0f, 1.0f);
     float param_5 = period;
-    float _1031 = fog_hash(param_4, param_5);
-    float c = _1031;
+    float _1037 = fog_hash(param_4, param_5);
+    float c = _1037;
     float2 param_6 = i + 1.0f.xx;
     float param_7 = period;
-    float _1039 = fog_hash(param_6, param_7);
-    float d = _1039;
+    float _1045 = fog_hash(param_6, param_7);
+    float d = _1045;
     return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
 
 float wind_gust(float2 wp)
 {
-    float2 drift = (wind_dir() * _180_u_params.z) * 55.0f;
+    float2 drift = (wind_dir() * _186_u_params.z) * 55.0f;
     float2 param = (wp - drift) / 256.0f.xx;
     float param_1 = 16.0f;
     return fog_noise(param, param_1);
@@ -230,8 +231,8 @@ float wind_sway(float2 wp, float tall)
 {
     float2 param = wp;
     float g = wind_gust(param);
-    float body = sin(((_180_u_params.z * 1.60000002384185791015625f) + (wp.x * 0.0040000001899898052215576171875f)) + (wp.y * 0.00200000009499490261077880859375f));
-    float flutter = sin(((_180_u_params.z * 7.30000019073486328125f) + (wp.x * 0.0900000035762786865234375f)) + (wp.y * 0.0500000007450580596923828125f)) * sin((_180_u_params.z * 4.099999904632568359375f) + (wp.y * 0.070000000298023223876953125f));
+    float body = sin(((_186_u_params.z * 1.60000002384185791015625f) + (wp.x * 0.0040000001899898052215576171875f)) + (wp.y * 0.00200000009499490261077880859375f));
+    float flutter = sin(((_186_u_params.z * 7.30000019073486328125f) + (wp.x * 0.0900000035762786865234375f)) + (wp.y * 0.0500000007450580596923828125f)) * sin((_186_u_params.z * 4.099999904632568359375f) + (wp.y * 0.070000000298023223876953125f));
     float bend = smoothstep(12.0f, 150.0f, tall) * (1.0f + (0.5f * smoothstep(150.0f, 300.0f, tall)));
     return ((bend * (0.4000000059604644775390625f + (1.60000002384185791015625f * g))) * ((0.89999997615814208984375f * body) + (0.60000002384185791015625f * flutter))) * wind_dir().x;
 }
@@ -248,7 +249,7 @@ float3 wind_foliage(int2 p, int2 q, uint code, float3 src)
     {
         return src;
     }
-    float2 pw = float2(q) + _180_u_weather.yz;
+    float2 pw = float2(q) + _186_u_weather.yz;
     float2 param_1 = float2(pw.x, pw.y * 2.0f);
     float param_2 = tall;
     float dx = clamp(wind_sway(param_1, param_2), -3.0f, 3.0f);
@@ -256,37 +257,37 @@ float3 wind_foliage(int2 p, int2 q, uint code, float3 src)
     float f = dx - float(ix);
     int2 a = p + int2(ix, 0);
     int2 b = a + int2(1, 0);
-    int2 param_3 = a - _180_u_rect.xy;
-    bool _2011 = code_at(param_3) != code;
-    bool _2024;
-    if (!_2011)
+    int2 param_3 = a - _186_u_rect.xy;
+    bool _2017 = code_at(param_3) != code;
+    bool _2030;
+    if (!_2017)
     {
-        int2 param_4 = b - _180_u_rect.xy;
-        _2024 = code_at(param_4) != code;
+        int2 param_4 = b - _186_u_rect.xy;
+        _2030 = code_at(param_4) != code;
     }
     else
     {
-        _2024 = _2011;
+        _2030 = _2017;
     }
-    if (_2024)
+    if (_2030)
     {
         return src;
     }
     float3 ca = u_color.Load(int3(a, 0)).xyz;
     float3 cb = u_color.Load(int3(b, 0)).xyz;
     float3 param_5 = ca;
-    bool _2044 = leaf_of(param_5) < 0.25f;
-    bool _2052;
-    if (!_2044)
+    bool _2050 = leaf_of(param_5) < 0.25f;
+    bool _2058;
+    if (!_2050)
     {
         float3 param_6 = cb;
-        _2052 = leaf_of(param_6) < 0.25f;
+        _2058 = leaf_of(param_6) < 0.25f;
     }
     else
     {
-        _2052 = _2044;
+        _2058 = _2050;
     }
-    if (_2052)
+    if (_2058)
     {
         return src;
     }
@@ -303,14 +304,14 @@ float2 water_waves(float2 wp)
     float2 grad = 0.0f.xx;
     float2 ripple = 0.0f.xx;
     float h = 0.0f;
-    float2 param = (wp + float2(_180_u_params.z * 9.0f, _180_u_params.z * 4.0f)) / 256.0f.xx;
+    float2 param = (wp + float2(_186_u_params.z * 9.0f, _186_u_params.z * 4.0f)) / 256.0f.xx;
     float param_1 = 16.0f;
     float gust = 0.3499999940395355224609375f + (0.64999997615814208984375f * fog_noise(param, param_1));
     for (int i = 0; i < 7; i++)
     {
-        float2 k = _1122[i].xy * 0.001533980830572545528411865234375f;
-        float ph = dot(k, wp) - (_180_u_params.z * _1122[i].z);
-        float a = _1122[i].w * ((i < 3) ? 1.0f : gust);
+        float2 k = _1128[i].xy * 0.001533980830572545528411865234375f;
+        float ph = dot(k, wp) - (_186_u_params.z * _1128[i].z);
+        float a = _1128[i].w * ((i < 3) ? 1.0f : gust);
         h += (a * sin(ph));
         float2 g = k * (a * cos(ph));
         grad += g;
@@ -327,42 +328,42 @@ float2 water_waves(float2 wp)
 
 bool water_code(uint c)
 {
-    bool _1220 = c != 4294967295u;
-    bool _1227;
-    if (_1220)
+    bool _1226 = c != 4294967295u;
+    bool _1233;
+    if (_1226)
     {
         uint param = c;
-        _1227 = cls_of(param) == 0u;
+        _1233 = cls_of(param) == 0u;
     }
     else
     {
-        _1227 = _1220;
+        _1233 = _1226;
     }
-    bool _1235;
-    if (_1227)
+    bool _1241;
+    if (_1233)
     {
-        _1235 = ((c >> uint(20)) & 1u) == 0u;
+        _1241 = ((c >> uint(20)) & 1u) == 0u;
     }
     else
     {
-        _1235 = _1227;
+        _1241 = _1233;
     }
-    bool _1243;
-    if (_1235)
+    bool _1249;
+    if (_1241)
     {
-        _1243 = ((c >> uint(21)) & 3u) != 0u;
+        _1249 = ((c >> uint(21)) & 3u) != 0u;
     }
     else
     {
-        _1243 = _1235;
+        _1249 = _1241;
     }
-    return _1243;
+    return _1249;
 }
 
 float3 water_fetch(inout float2 sp)
 {
-    uint _1319_dummy_parameter;
-    sp = clamp(sp, 0.0f.xx, float2(int2(spvTextureSize(u_color, uint(0), _1319_dummy_parameter)) - int2(2, 2)));
+    uint _1325_dummy_parameter;
+    sp = clamp(sp, 0.0f.xx, float2(int2(spvTextureSize(u_color, uint(0), _1325_dummy_parameter)) - int2(2, 2)));
     int2 i0 = int2(floor(sp));
     float2 f = sp - float2(i0);
     float3 a = u_color.Load(int3(i0, 0)).xyz;
@@ -380,37 +381,37 @@ bool water_look(float3 c)
 
 bool land_at(int2 q)
 {
-    int2 sp = q + _180_u_rect.xy;
-    bool _1256 = any(bool2(sp.x < int2(0, 0).x, sp.y < int2(0, 0).y));
-    bool _1266;
-    if (!_1256)
+    int2 sp = q + _186_u_rect.xy;
+    bool _1262 = any(bool2(sp.x < int2(0, 0).x, sp.y < int2(0, 0).y));
+    bool _1272;
+    if (!_1262)
     {
-        uint _1263_dummy_parameter;
-        int2 _1263 = int2(spvTextureSize(u_color, uint(0), _1263_dummy_parameter));
-        _1266 = any(bool2(sp.x >= _1263.x, sp.y >= _1263.y));
+        uint _1269_dummy_parameter;
+        int2 _1269 = int2(spvTextureSize(u_color, uint(0), _1269_dummy_parameter));
+        _1272 = any(bool2(sp.x >= _1269.x, sp.y >= _1269.y));
     }
     else
     {
-        _1266 = _1256;
+        _1272 = _1262;
     }
-    if (_1266)
+    if (_1272)
     {
         return false;
     }
     int2 param = q;
     uint c = code_at(param);
-    bool _1275 = c == 4294967295u;
-    bool _1283;
-    if (!_1275)
+    bool _1281 = c == 4294967295u;
+    bool _1289;
+    if (!_1281)
     {
         uint param_1 = c;
-        _1283 = cls_of(param_1) != 0u;
+        _1289 = cls_of(param_1) != 0u;
     }
     else
     {
-        _1283 = _1275;
+        _1289 = _1281;
     }
-    if (_1283)
+    if (_1289)
     {
         return false;
     }
@@ -423,7 +424,7 @@ bool land_at(int2 q)
     {
         return true;
     }
-    float3 param_2 = u_color.Load(int3(q + _180_u_rect.xy, 0)).xyz;
+    float3 param_2 = u_color.Load(int3(q + _186_u_rect.xy, 0)).xyz;
     return !water_look(param_2);
 }
 
@@ -435,11 +436,11 @@ float water_hash(inout float2 c, float2 period)
 
 float3 water_surface(int2 p, int2 q, uint code, inout float3 src)
 {
-    float2 pw = float2(q) + _180_u_weather.yz;
+    float2 pw = float2(q) + _186_u_weather.yz;
     float2 wp = float2(pw.x, pw.y * 2.0f);
     float2 param = wp;
-    float2 _1399 = water_waves(param);
-    float2 grad = _1399;
+    float2 _1405 = water_waves(param);
+    float2 grad = _1405;
     float h = g_wave_h;
     float2 d = float2(grad.x, grad.y * 2.0f) * 120.0f;
     d = clamp(d, (-2.5f).xx, 2.5f.xx);
@@ -447,51 +448,51 @@ float3 water_surface(int2 p, int2 q, uint code, inout float3 src)
     int2 param_1 = qs;
     uint cs = code_at(param_1);
     bool whole = ((code >> uint(21)) & 1u) != 0u;
-    bool _1435 = cs == code;
-    bool _1453;
-    if (!_1435)
+    bool _1441 = cs == code;
+    bool _1459;
+    if (!_1441)
     {
-        bool _1445;
+        bool _1451;
         if (whole)
         {
             uint param_2 = cs;
-            _1445 = water_code(param_2);
+            _1451 = water_code(param_2);
         }
         else
         {
-            _1445 = whole;
+            _1451 = whole;
         }
-        bool _1452;
-        if (_1445)
+        bool _1458;
+        if (_1451)
         {
-            _1452 = ((cs >> uint(21)) & 1u) != 0u;
+            _1458 = ((cs >> uint(21)) & 1u) != 0u;
         }
         else
         {
-            _1452 = _1445;
+            _1458 = _1451;
         }
-        _1453 = _1452;
+        _1459 = _1458;
     }
     else
     {
-        _1453 = _1435;
+        _1459 = _1441;
     }
-    if (_1453)
+    if (_1459)
     {
         float2 param_3 = float2(p) + d;
-        float3 _1462 = water_fetch(param_3);
-        float3 moved = _1462;
-        bool _1470;
+        float3 _1468 = water_fetch(param_3);
+        float3 moved = _1468;
+        bool _1476;
         if (!whole)
         {
             float3 param_4 = moved;
-            _1470 = water_look(param_4);
+            _1476 = water_look(param_4);
         }
         else
         {
-            _1470 = whole;
+            _1476 = whole;
         }
-        if (_1470)
+        if (_1476)
         {
             src = moved;
         }
@@ -499,10 +500,10 @@ float3 water_surface(int2 p, int2 q, uint code, inout float3 src)
     float l = dot(src, float3(0.2989999949932098388671875f, 0.58700001239776611328125f, 0.114000000059604644775390625f));
     float2 lit = g_ripple_grad + ((grad - g_ripple_grad) * 0.25f);
     float slope = dot(lit, float2(-0.550000011920928955078125f, -0.829999983310699462890625f)) * 140.0f;
-    float day = max(_180_u_params.y * (1.0f - _180_u_params.w), 0.25f);
+    float day = max(_186_u_params.y * (1.0f - _186_u_params.w), 0.25f);
     src *= (1.0f + (0.0199999995529651641845703125f * h));
     src += ((((float3(0.550000011920928955078125f, 0.62000000476837158203125f, 0.680000007152557373046875f) * clamp(slope, -0.5f, 0.800000011920928955078125f)) * 0.0500000007450580596923828125f) * day) * (0.60000002384185791015625f + l));
-    if ((_180_u_iparams.w & 128) == 0)
+    if ((_186_u_iparams.w & 128) == 0)
     {
         float dist = 60.0f;
         for (int r = 0; (r < 4) && (dist > 59.0f); r++)
@@ -510,11 +511,11 @@ float3 water_surface(int2 p, int2 q, uint code, inout float3 src)
             for (int k = 0; k < 8; k++)
             {
                 float a = (float(k) * 0.785398185253143310546875f) + (float(r) * 0.38999998569488525390625f);
-                int2 o = int2(floor((float2(cos(a), sin(a) * 0.5f) * _1573[r]) + 0.5f.xx));
+                int2 o = int2(floor((float2(cos(a), sin(a) * 0.5f) * _1579[r]) + 0.5f.xx));
                 int2 param_5 = q + o;
                 if (land_at(param_5))
                 {
-                    dist = _1573[r];
+                    dist = _1579[r];
                     break;
                 }
             }
@@ -523,17 +524,17 @@ float3 water_surface(int2 p, int2 q, uint code, inout float3 src)
         {
             float near = 1.0f - smoothstep(10.0f, 50.0f, dist);
             float jit = 3.0f * sin((wp.x * 0.02099999971687793731689453125f) + (wp.y * 0.0130000002682209014892578125f));
-            float c = sin((((dist + jit) * 0.2855993211269378662109375f) + (_180_u_params.z * 1.7000000476837158203125f)) + (h * 0.60000002384185791015625f));
+            float c = sin((((dist + jit) * 0.2855993211269378662109375f) + (_186_u_params.z * 1.7000000476837158203125f)) + (h * 0.60000002384185791015625f));
             float crest = smoothstep(0.550000011920928955078125f, 1.0f, c) * near;
             src += ((float3(0.0500000007450580596923828125f, 0.0599999986588954925537109375f, 0.0599999986588954925537109375f) * crest) * (0.4000000059604644775390625f + (0.60000002384185791015625f * day)));
-            float2 param_6 = (wp + float2(0.0f, _180_u_params.z * 3.0f)) / 32.0f.xx;
+            float2 param_6 = (wp + float2(0.0f, _186_u_params.z * 3.0f)) / 32.0f.xx;
             float param_7 = 128.0f;
             float bit = smoothstep(0.550000011920928955078125f, 0.800000011920928955078125f, fog_noise(param_6, param_7));
             float foam = (smoothstep(0.800000011920928955078125f, 1.0f, c) * (1.0f - smoothstep(4.0f, 18.0f, dist))) * bit;
             src = lerp(src, float3(0.7799999713897705078125f, 0.819999992847442626953125f, 0.839999973773956298828125f) * (0.3499999940395355224609375f + (0.64999997615814208984375f * day)), (foam * 0.180000007152557373046875f).xxx);
         }
     }
-    if (_180_u_grade.w > 0.0f)
+    if (_186_u_grade.w > 0.0f)
     {
         float ring = 0.0f;
         float2 cellsz = 26.0f.xx;
@@ -544,28 +545,28 @@ float3 water_surface(int2 p, int2 q, uint code, inout float3 src)
             float2 cell = base + float2(float(j & 1), float(j >> 1));
             float2 param_8 = cell;
             float2 param_9 = per;
-            float _1734 = water_hash(param_8, param_9);
-            float r1 = _1734;
-            if (r1 > (0.25f + (0.75f * _180_u_grade.w)))
+            float _1740 = water_hash(param_8, param_9);
+            float r1 = _1740;
+            if (r1 > (0.25f + (0.75f * _186_u_grade.w)))
             {
                 continue;
             }
             float2 param_10 = cell + 17.0f.xx;
             float2 param_11 = per;
-            float _1753 = water_hash(param_10, param_11);
-            float r2 = _1753;
+            float _1759 = water_hash(param_10, param_11);
+            float r2 = _1759;
             float2 param_12 = cell + 41.0f.xx;
             float2 param_13 = per;
-            float _1762 = water_hash(param_12, param_13);
-            float r3 = _1762;
-            float t = frac((_180_u_params.z * 0.89999997615814208984375f) + (r1 * 7.0f));
+            float _1768 = water_hash(param_12, param_13);
+            float r3 = _1768;
+            float t = frac((_186_u_params.z * 0.89999997615814208984375f) + (r1 * 7.0f));
             float2 c0 = (cell + float2(r2, r3)) * cellsz;
             float2 dd = wp - c0;
             float rad = 1.5f + (t * 12.0f);
             float e = length(dd) - rad;
             ring += (((exp(((-e) * e) / 5.0f) - (0.300000011920928955078125f * exp(((-(e + 3.0f)) * (e + 3.0f)) / 5.0f))) * (1.0f - t)) * (1.0f - t));
         }
-        src += (((float3(0.20000000298023223876953125f, 0.2199999988079071044921875f, 0.23999999463558197021484375f) * clamp(ring, -0.5f, 1.0f)) * (0.5f + (0.5f * day))) * min(_180_u_grade.w * 3.0f, 1.0f));
+        src += (((float3(0.20000000298023223876953125f, 0.2199999988079071044921875f, 0.23999999463558197021484375f) * clamp(ring, -0.5f, 1.0f)) * (0.5f + (0.5f * day))) * min(_186_u_grade.w * 3.0f, 1.0f));
     }
     return src;
 }
@@ -573,27 +574,27 @@ float3 water_surface(int2 p, int2 q, uint code, inout float3 src)
 float paving_look(int2 p)
 {
     float sat = 0.0f;
-    int _2264;
-    int _2276;
+    int _2373;
+    int _2385;
     for (int k = 0; k < 5; k++)
     {
         if (k == 1)
         {
-            _2264 = 6;
+            _2373 = 6;
         }
         else
         {
-            _2264 = (k == 2) ? (-6) : 0;
+            _2373 = (k == 2) ? (-6) : 0;
         }
         if (k == 3)
         {
-            _2276 = 3;
+            _2385 = 3;
         }
         else
         {
-            _2276 = (k == 4) ? (-3) : 0;
+            _2385 = (k == 4) ? (-3) : 0;
         }
-        int2 o = int2(_2264, _2276);
+        int2 o = int2(_2373, _2385);
         float3 c = u_color.Load(int3(p + o, 0)).xyz;
         sat += ((max(c.x, max(c.y, c.z)) - min(c.x, min(c.y, c.z))) / max(max(c.x, max(c.y, c.z)), 0.0500000007450580596923828125f));
     }
@@ -607,7 +608,7 @@ int2 project(float3 w)
 
 float leaf_at(int2 q)
 {
-    int2 p = q + _180_u_rect.xy;
+    int2 p = q + _186_u_rect.xy;
     float3 param = u_color.Load(int3(p, 0)).xyz;
     float3 param_1 = u_color.Load(int3(p + int2(2, 1), 0)).xyz;
     float3 param_2 = u_color.Load(int3(p - int2(2, 1), 0)).xyz;
@@ -621,25 +622,25 @@ float occluder_weight(uint c, uint cls)
         return 1.0f;
     }
     uint w = (c >> uint(22)) & 3u;
-    float _339;
+    float _345;
     if (w == 0u)
     {
-        _339 = 1.0f;
+        _345 = 1.0f;
     }
     else
     {
-        float _345;
+        float _351;
         if (w == 1u)
         {
-            _345 = 0.800000011920928955078125f;
+            _351 = 0.800000011920928955078125f;
         }
         else
         {
-            _345 = (w == 2u) ? 0.5f : 0.25f;
+            _351 = (w == 2u) ? 0.5f : 0.25f;
         }
-        _339 = _345;
+        _345 = _351;
     }
-    return _339;
+    return _345;
 }
 
 float trace(float3 from, float3 to, uint self_code, int steps, float j)
@@ -649,26 +650,26 @@ float trace(float3 from, float3 to, uint self_code, int steps, float j)
     float prev_d = 0.0f;
     uint prev_wall = 4294967295u;
     float3 dv = to - from;
-    bool _438 = g_rcls != 3u;
-    bool _445;
-    if (_438)
-    {
-        _445 = from.z < 102.0f;
-    }
-    else
-    {
-        _445 = _438;
-    }
+    bool _444 = g_rcls != 3u;
     bool _451;
-    if (_445)
+    if (_444)
     {
-        _451 = dv.z > 0.0f;
+        _451 = from.z < 102.0f;
     }
     else
     {
-        _451 = _445;
+        _451 = _444;
     }
+    bool _457;
     if (_451)
+    {
+        _457 = dv.z > 0.0f;
+    }
+    else
+    {
+        _457 = _451;
+    }
+    if (_457)
     {
         float tr = (104.0f - from.z) / dv.z;
         if ((tr > 0.0f) && (tr < 1.0f))
@@ -678,29 +679,29 @@ float trace(float3 from, float3 to, uint self_code, int steps, float j)
             int2 rp = project(param);
             int2 param_1 = rp;
             uint rc = code_at(param_1);
-            bool _489 = rc != 4294967295u;
-            bool _504;
-            if (_489)
+            bool _495 = rc != 4294967295u;
+            bool _510;
+            if (_495)
             {
                 uint param_2 = rc;
-                bool _496 = cls_of(param_2) == 4u;
-                bool _503;
-                if (!_496)
+                bool _502 = cls_of(param_2) == 4u;
+                bool _509;
+                if (!_502)
                 {
                     int2 param_3 = rp;
-                    _503 = roofed_at(param_3);
+                    _509 = roofed_at(param_3);
                 }
                 else
                 {
-                    _503 = _496;
+                    _509 = _502;
                 }
-                _504 = _503;
+                _510 = _509;
             }
             else
             {
-                _504 = _489;
+                _510 = _495;
             }
-            if (_504)
+            if (_510)
             {
                 return 0.0f;
             }
@@ -721,55 +722,55 @@ float trace(float3 from, float3 to, uint self_code, int steps, float j)
         }
         uint param_6 = c;
         uint cls = cls_of(param_6);
-        bool _554 = cls == 4u;
-        bool _561;
-        if (!_554)
+        bool _560 = cls == 4u;
+        bool _567;
+        if (!_560)
         {
             int2 param_7 = sp;
-            _561 = roofed_at(param_7);
+            _567 = roofed_at(param_7);
         }
         else
         {
-            _561 = _554;
+            _567 = _560;
         }
-        bool _568;
-        if (_561)
+        bool _574;
+        if (_567)
         {
-            _568 = s.z < 106.0f;
+            _574 = s.z < 106.0f;
         }
         else
         {
-            _568 = _561;
+            _574 = _567;
         }
-        if (_568 && (g_rcls != 3u))
+        if (_574 && (g_rcls != 3u))
         {
             float3 param_8 = float3(s.xy, 110.0f);
             int2 rp_1 = project(param_8);
             int2 param_9 = rp_1;
             uint rc_1 = code_at(param_9);
-            bool _587 = rc_1 != 4294967295u;
-            bool _601;
-            if (_587)
+            bool _593 = rc_1 != 4294967295u;
+            bool _607;
+            if (_593)
             {
                 uint param_10 = rc_1;
-                bool _593 = cls_of(param_10) == 4u;
-                bool _600;
-                if (!_593)
+                bool _599 = cls_of(param_10) == 4u;
+                bool _606;
+                if (!_599)
                 {
                     int2 param_11 = rp_1;
-                    _600 = roofed_at(param_11);
+                    _606 = roofed_at(param_11);
                 }
                 else
                 {
-                    _600 = _593;
+                    _606 = _599;
                 }
-                _601 = _600;
+                _607 = _606;
             }
             else
             {
-                _601 = _587;
+                _607 = _593;
             }
-            if (_601)
+            if (_607)
             {
                 occ = 1.0f;
                 break;
@@ -787,31 +788,31 @@ float trace(float3 from, float3 to, uint self_code, int steps, float j)
         }
         int2 param_12 = sp;
         float3 o = world_at(param_12);
-        bool _626 = (g_rcls == 3u) && (cls == 3u);
-        bool _637;
-        if (_626)
+        bool _632 = (g_rcls == 3u) && (cls == 3u);
+        bool _643;
+        if (_632)
         {
-            _637 = length(o.xy - from.xy) < 90.0f;
+            _643 = length(o.xy - from.xy) < 90.0f;
         }
         else
         {
-            _637 = _626;
+            _643 = _632;
         }
-        if (_637)
+        if (_643)
         {
             prev_wall = 4294967295u;
             continue;
         }
-        bool _656;
+        bool _662;
         if (raised)
         {
-            _656 = abs(o.y - from.y) < ((cls == 1u) ? 46.0f : 16.0f);
+            _662 = abs(o.y - from.y) < ((cls == 1u) ? 46.0f : 16.0f);
         }
         else
         {
-            _656 = raised;
+            _662 = raised;
         }
-        if (_656)
+        if (_662)
         {
             prev_wall = 4294967295u;
             continue;
@@ -824,36 +825,36 @@ float trace(float3 from, float3 to, uint self_code, int steps, float j)
         {
             uint wc = c & 65535u;
             int da = int((wc - prev_wall) & 65535u);
-            bool _699 = prev_wall != 4294967295u;
-            bool _709;
-            if (_699)
+            bool _705 = prev_wall != 4294967295u;
+            bool _715;
+            if (_705)
             {
-                _709 = min(da, (65536 - da)) < 40;
+                _715 = min(da, (65536 - da)) < 40;
             }
             else
             {
-                _709 = _699;
+                _715 = _705;
             }
-            bool same = _709;
-            bool _718;
+            bool same = _715;
+            bool _724;
             if (same)
             {
-                _718 = (d > 0.0f) != (prev_d > 0.0f);
+                _724 = (d > 0.0f) != (prev_d > 0.0f);
             }
             else
             {
-                _718 = same;
+                _724 = same;
             }
-            bool _727;
-            if (_718)
+            bool _733;
+            if (_724)
             {
-                _727 = abs(d - prev_d) < 120.0f;
+                _733 = abs(d - prev_d) < 120.0f;
             }
             else
             {
-                _727 = _718;
+                _733 = _724;
             }
-            if (_727)
+            if (_733)
             {
                 hit = 1.0f;
             }
@@ -896,18 +897,18 @@ float critter_shadow(float3 g, float3 l, float j)
         int2 sp = project(param);
         int2 param_1 = sp;
         uint c = code_at(param_1);
-        bool _2128 = c == 4294967295u;
-        bool _2136;
-        if (!_2128)
+        bool _2134 = c == 4294967295u;
+        bool _2142;
+        if (!_2134)
         {
             uint param_2 = c;
-            _2136 = cls_of(param_2) != 2u;
+            _2142 = cls_of(param_2) != 2u;
         }
         else
         {
-            _2136 = _2128;
+            _2142 = _2134;
         }
-        if (_2136)
+        if (_2142)
         {
             continue;
         }
@@ -930,12 +931,12 @@ float fire_smoke(float2 qf, float2 flame)
     {
         return 0.0f;
     }
-    float cx = ((wind_dir().x * up) * 0.4000000059604644775390625f) + (sin((up * 0.0500000007450580596923828125f) - (_180_u_params.z * 1.2999999523162841796875f)) * 4.0f);
+    float cx = ((wind_dir().x * up) * 0.4000000059604644775390625f) + (sin((up * 0.0500000007450580596923828125f) - (_186_u_params.z * 1.2999999523162841796875f)) * 4.0f);
     float width = 6.0f + (up * 0.25f);
     float body = exp(((-(v.x - cx)) * (v.x - cx)) / (width * width));
     float along = smoothstep(8.0f, 30.0f, up) * (1.0f - smoothstep(90.0f, 190.0f, up));
-    float2 pw = qf + _180_u_weather.yz;
-    float2 param = (pw + float2(0.0f, _180_u_params.z * 28.0f)) / 16.0f.xx;
+    float2 pw = qf + _186_u_weather.yz;
+    float2 param = (pw + float2(0.0f, _186_u_params.z * 28.0f)) / 16.0f.xx;
     float param_1 = 256.0f;
     float n = fog_noise(param, param_1);
     return (body * along) * (0.3499999940395355224609375f + (0.64999997615814208984375f * n));
@@ -963,26 +964,26 @@ float solid_at(float3 s, uint self_code)
     }
     int2 param_3 = sp;
     float3 o = world_at(param_3);
-    bool _811 = cls == 3u;
-    bool _818;
-    if (_811)
+    bool _817 = cls == 3u;
+    bool _824;
+    if (_817)
     {
-        _818 = ((c >> uint(22)) & 1u) != 0u;
+        _824 = ((c >> uint(22)) & 1u) != 0u;
     }
     else
     {
-        _818 = _811;
+        _824 = _817;
     }
-    float _819;
-    if (_818)
+    float _825;
+    if (_824)
     {
-        _819 = g_contact ? 0.0f : 0.4000000059604644775390625f;
+        _825 = g_contact ? 0.0f : 0.4000000059604644775390625f;
     }
     else
     {
-        _819 = 1.0f;
+        _825 = 1.0f;
     }
-    float k = _819;
+    float k = _825;
     if (cls == 1u)
     {
         uint param_4 = c;
@@ -1030,6 +1031,23 @@ float contact_occlusion(float3 w, uint self_code, float j)
     return clamp(occ / 9.0f, 0.0f, 1.0f);
 }
 
+float4 candle_flame(float2 v, float seed)
+{
+    float t = _186_u_params.z + (seed * 97.0f);
+    float tall = (7.0f + (0.5f * sin(t * 7.30000019073486328125f))) + (0.4000000059604644775390625f * sin((t * 11.8999996185302734375f) + 1.2999999523162841796875f));
+    float up = (0.800000011920928955078125f - v.y) / tall;
+    if ((up <= 0.0f) || (up >= 1.0f))
+    {
+        return 0.0f.xxxx;
+    }
+    float lean = (((0.699999988079071044921875f * sin(t * 2.099999904632568359375f)) + (0.4000000059604644775390625f * sin((t * 5.30000019073486328125f) + 2.0f))) * up) * up;
+    float wide = 1.75f * pow(sin(3.141590118408203125f * pow(up, 0.60000002384185791015625f)), 0.800000011920928955078125f);
+    float d = abs(v.x - lean) / max(wide, 0.0500000007450580596923828125f);
+    float body = clamp(((1.0f - d) * wide) + 0.3499999940395355224609375f, 0.0f, 1.0f) * smoothstep(0.0f, 0.1500000059604644775390625f, up);
+    float core = max(1.0f - (d * 1.10000002384185791015625f), 0.0f) * (1.0f - (0.60000002384185791015625f * up));
+    return float4(1.0f, 0.699999988079071044921875f + (0.2700000107288360595703125f * core), 0.2599999904632568359375f + (0.60000002384185791015625f * core), body);
+}
+
 void frag_main()
 {
     g_contact = false;
@@ -1038,36 +1056,36 @@ void frag_main()
     int2 p = int2(gl_FragCoord.xy);
     float3 src = u_color.Load(int3(p, 0)).xyz;
     float stone = smoothstep(0.0599999986588954925537109375f, 0.319999992847442626953125f, dot(src, float3(0.2989999949932098388671875f, 0.58700001239776611328125f, 0.114000000059604644775390625f)));
-    int2 q = p - _180_u_rect.xy;
+    int2 q = p - _186_u_rect.xy;
     int2 param = q;
     uint code = code_at(param);
-    bool _2367 = code == 4294967295u;
-    bool _2375;
-    if (!_2367)
+    bool _2476 = code == 4294967295u;
+    bool _2484;
+    if (!_2476)
     {
-        _2375 = (_180_u_iparams.w & 8) != 0;
+        _2484 = (_186_u_iparams.w & 8) != 0;
     }
     else
     {
-        _2375 = _2367;
+        _2484 = _2476;
     }
-    if (_2375)
+    if (_2484)
     {
         frag = float4(src, 1.0f);
         return;
     }
-    bool _2390 = (_180_u_iparams.w & 32) != 0;
-    bool _2396;
-    if (_2390)
+    bool _2499 = (_186_u_iparams.w & 32) != 0;
+    bool _2505;
+    if (_2499)
     {
         int2 param_1 = q;
-        _2396 = roofed_at(param_1);
+        _2505 = roofed_at(param_1);
     }
     else
     {
-        _2396 = _2390;
+        _2505 = _2499;
     }
-    if (_2396)
+    if (_2505)
     {
         frag = float4(lerp(src, float3(1.0f, 0.0f, 0.0f), 0.5f.xxx), 1.0f);
         return;
@@ -1081,39 +1099,39 @@ void frag_main()
     uint param_3 = code;
     uint cls = cls_of(param_3);
     g_rcls = cls;
-    float _2428;
+    float _2537;
     if (cls == 1u)
     {
         float3 param_4 = src;
-        _2428 = leaf_of(param_4);
+        _2537 = leaf_of(param_4);
     }
     else
     {
-        _2428 = 0.0f;
+        _2537 = 0.0f;
     }
-    float leaf = _2428;
+    float leaf = _2537;
     bool indoor = ((code >> uint(20)) & 1u) != 0u;
     int2 param_5 = q;
     float3 w = world_at(param_5);
     float2 param_6 = gl_FragCoord.xy;
     float jn = ign(param_6);
-    float2 wind_wp = float2(q) + _180_u_weather.yz;
+    float2 wind_wp = float2(q) + _186_u_weather.yz;
     wind_wp.y *= 2.0f;
     float2 param_7 = wind_wp;
     float gust = wind_gust(param_7);
-    if (((_180_u_iparams.w & 256) == 0) && (!indoor))
+    if (((_186_u_iparams.w & 256) == 0) && (!indoor))
     {
-        bool _2476 = cls == 1u;
-        bool _2488;
-        if (_2476)
+        bool _2585 = cls == 1u;
+        bool _2597;
+        if (_2585)
         {
-            _2488 = ((u_gbuf.Load(int3(q, 0)).x >> uint(24)) & 1u) != 0u;
+            _2597 = ((u_gbuf.Load(int3(q, 0)).x >> uint(24)) & 1u) != 0u;
         }
         else
         {
-            _2488 = _2476;
+            _2597 = _2585;
         }
-        if (_2488)
+        if (_2597)
         {
             int2 param_8 = p;
             int2 param_9 = q;
@@ -1200,125 +1218,125 @@ void frag_main()
         uint wb = (code >> uint(21)) & 3u;
         float l = dot(src, float3(0.2989999949932098388671875f, 0.58700001239776611328125f, 0.114000000059604644775390625f));
         bool calm = (abs(gx) + abs(gy)) < 0.0350000001490116119384765625f;
-        bool _2785 = (wb & 1u) != 0u;
-        bool _2806;
-        if (!_2785)
+        bool _2894 = (wb & 1u) != 0u;
+        bool _2915;
+        if (!_2894)
         {
-            bool _2793 = ((wb & 2u) != 0u) && calm;
-            bool _2802;
-            if (_2793)
+            bool _2902 = ((wb & 2u) != 0u) && calm;
+            bool _2911;
+            if (_2902)
             {
-                _2802 = src.y >= (src.x * 0.949999988079071044921875f);
+                _2911 = src.y >= (src.x * 0.949999988079071044921875f);
             }
             else
             {
-                _2802 = _2793;
+                _2911 = _2902;
             }
-            _2806 = _2802 && (l < 0.4199999868869781494140625f);
+            _2915 = _2911 && (l < 0.4199999868869781494140625f);
         }
         else
         {
-            _2806 = _2785;
+            _2915 = _2894;
         }
-        water = _2806;
+        water = _2915;
     }
-    bool _2815;
+    bool _2924;
     if (water)
     {
-        _2815 = (_180_u_iparams.w & 64) == 0;
+        _2924 = (_186_u_iparams.w & 64) == 0;
     }
     else
     {
-        _2815 = water;
+        _2924 = water;
     }
-    if (_2815)
+    if (_2924)
     {
         int2 param_27 = p;
         int2 param_28 = q;
         uint param_29 = code;
         float3 param_30 = src;
-        float3 _2826 = water_surface(param_27, param_28, param_29, param_30);
-        src = _2826;
+        float3 _2935 = water_surface(param_27, param_28, param_29, param_30);
+        src = _2935;
     }
     bool natural = ((code >> uint(23)) & 1u) != 0u;
-    float _2835;
+    float _2944;
     if (natural)
     {
-        float _2840;
+        float _2949;
         if (cls == 0u)
         {
             int2 param_31 = p;
-            _2840 = paving_look(param_31);
+            _2949 = paving_look(param_31);
         }
         else
         {
-            _2840 = 0.0f;
+            _2949 = 0.0f;
         }
-        _2835 = _2840;
+        _2944 = _2949;
     }
     else
     {
-        _2835 = 1.0f;
+        _2944 = 1.0f;
     }
-    float pave = _2835;
-    bool _2855 = (cls == 0u) && (!indoor);
-    bool _2861;
-    if (_2855)
+    float pave = _2944;
+    bool _2964 = (cls == 0u) && (!indoor);
+    bool _2970;
+    if (_2964)
     {
-        _2861 = _180_u_grade.w > 0.0f;
-    }
-    else
-    {
-        _2861 = _2855;
-    }
-    bool wet_floor = (_2861 && (!water)) && (pave > 0.00999999977648258209228515625f);
-    bool _2876 = ((_180_u_grade.w > 0.0f) && (!indoor)) && (!water);
-    bool _2887;
-    if (_2876)
-    {
-        _2887 = ((cls == 0u) || (cls == 3u)) || (cls == 4u);
+        _2970 = _186_u_grade.w > 0.0f;
     }
     else
     {
-        _2887 = _2876;
+        _2970 = _2964;
     }
-    if (_2887)
+    bool wet_floor = (_2970 && (!water)) && (pave > 0.00999999977648258209228515625f);
+    bool _2985 = ((_186_u_grade.w > 0.0f) && (!indoor)) && (!water);
+    bool _2996;
+    if (_2985)
     {
-        float k = _180_u_grade.w * ((cls == 0u) ? 1.0f : 0.5f);
+        _2996 = ((cls == 0u) || (cls == 3u)) || (cls == 4u);
+    }
+    else
+    {
+        _2996 = _2985;
+    }
+    if (_2996)
+    {
+        float k = _186_u_grade.w * ((cls == 0u) ? 1.0f : 0.5f);
         float l_1 = dot(src, float3(0.2989999949932098388671875f, 0.58700001239776611328125f, 0.114000000059604644775390625f));
         src = lerp(src, lerp(l_1.xxx, src, 1.17999994754791259765625f.xxx) * 0.699999988079071044921875f, k.xxx);
     }
-    if (_180_u_iparams.y == 2)
+    if (_186_u_iparams.y == 2)
     {
-        float3 _2919;
+        float3 _3028;
         if (cls == 0u)
         {
-            _2919 = float3(0.100000001490116119384765625f, 0.1500000059604644775390625f, 0.4000000059604644775390625f);
+            _3028 = float3(0.100000001490116119384765625f, 0.1500000059604644775390625f, 0.4000000059604644775390625f);
         }
         else
         {
-            float3 _2927;
+            float3 _3035;
             if (cls == 1u)
             {
-                _2927 = float3(1.0f, 0.800000011920928955078125f, 0.300000011920928955078125f);
+                _3035 = float3(1.0f, 0.800000011920928955078125f, 0.300000011920928955078125f);
             }
             else
             {
-                float3 _2934;
+                float3 _3042;
                 if (cls == 2u)
                 {
-                    _2934 = float3(1.0f, 0.300000011920928955078125f, 0.300000011920928955078125f);
+                    _3042 = float3(1.0f, 0.300000011920928955078125f, 0.300000011920928955078125f);
                 }
                 else
                 {
-                    bool3 _2944 = (cls == 3u).xxx;
-                    _2934 = float3(_2944.x ? float3(0.300000011920928955078125f, 1.0f, 0.4000000059604644775390625f).x : float3(0.699999988079071044921875f, 0.4000000059604644775390625f, 1.0f).x, _2944.y ? float3(0.300000011920928955078125f, 1.0f, 0.4000000059604644775390625f).y : float3(0.699999988079071044921875f, 0.4000000059604644775390625f, 1.0f).y, _2944.z ? float3(0.300000011920928955078125f, 1.0f, 0.4000000059604644775390625f).z : float3(0.699999988079071044921875f, 0.4000000059604644775390625f, 1.0f).z);
+                    bool3 _3052 = (cls == 3u).xxx;
+                    _3042 = float3(_3052.x ? float3(0.300000011920928955078125f, 1.0f, 0.4000000059604644775390625f).x : float3(0.699999988079071044921875f, 0.4000000059604644775390625f, 1.0f).x, _3052.y ? float3(0.300000011920928955078125f, 1.0f, 0.4000000059604644775390625f).y : float3(0.699999988079071044921875f, 0.4000000059604644775390625f, 1.0f).y, _3052.z ? float3(0.300000011920928955078125f, 1.0f, 0.4000000059604644775390625f).z : float3(0.699999988079071044921875f, 0.4000000059604644775390625f, 1.0f).z);
                 }
-                _2927 = _2934;
+                _3035 = _3042;
             }
-            _2919 = _2927;
+            _3028 = _3035;
         }
-        float3 tint = _2919;
+        float3 tint = _3028;
         float hh = clamp(w.z / 160.0f, 0.0f, 1.0f);
         frag = float4(lerp(src * 0.25f, tint * (0.25f + (0.75f * hh)), 0.800000011920928955078125f.xxx), 1.0f);
         if (cls == 2u)
@@ -1330,22 +1348,22 @@ void frag_main()
     float3 acc = 0.0f.xxx;
     float3 glow = 0.0f.xxx;
     float shade = 0.0f;
-    for (int i_2 = 0; i_2 < (_180_u_iparams.z & 255); i_2++)
+    for (int i_2 = 0; i_2 < (_186_u_iparams.z & 255); i_2++)
     {
-        float4 lp = _180_u_lpos[i_2];
+        float4 lp = _186_u_lpos[i_2];
         float3 lw = float3(lp.x, lp.y * 2.0f, lp.z);
         float3 d = lw - w;
-        bool _3015 = cls == 3u;
-        bool _3022;
-        if (_3015)
+        bool _3123 = cls == 3u;
+        bool _3130;
+        if (_3123)
         {
-            _3022 = d.y < (-6.0f);
+            _3130 = d.y < (-6.0f);
         }
         else
         {
-            _3022 = _3015;
+            _3130 = _3123;
         }
-        if (_3022)
+        if (_3130)
         {
             continue;
         }
@@ -1360,32 +1378,32 @@ void frag_main()
         }
         float att = 1.0f - (dist / lp.w);
         att *= att;
-        float fl = frac(_180_u_lcol[i_2].w);
+        float fl = frac(_186_u_lcol[i_2].w);
         float fi = (lp.x * 0.0130000002682209014892578125f) + (lp.y * 0.007000000216066837310791015625f);
-        att *= (1.0f + (fl * ((0.60000002384185791015625f * sin((_180_u_params.z * 6.099999904632568359375f) + (fi * 1.7000000476837158203125f))) + (0.4000000059604644775390625f * sin((_180_u_params.z * 13.69999980926513671875f) + (fi * 3.900000095367431640625f))))));
+        att *= (1.0f + (fl * ((0.60000002384185791015625f * sin((_186_u_params.z * 6.099999904632568359375f) + (fi * 1.7000000476837158203125f))) + (0.4000000059604644775390625f * sin((_186_u_params.z * 13.69999980926513671875f) + (fi * 3.900000095367431640625f))))));
         float ndl = (max(dot(n, d / max(dist, 1.0f).xxx), 0.0f) * 0.85000002384185791015625f) + 0.1500000059604644775390625f;
-        float strength = dot(_180_u_lcol[i_2].xyz, 0.333000004291534423828125f.xxx);
+        float strength = dot(_186_u_lcol[i_2].xyz, 0.333000004291534423828125f.xxx);
         float sh = 1.0f;
-        bool _3112 = (_180_u_iparams.w & 1) == 0;
-        bool _3120;
-        if (_3112)
+        bool _3220 = (_186_u_iparams.w & 1) == 0;
+        bool _3228;
+        if (_3220)
         {
-            _3120 = i_2 < (_180_u_iparams.z >> 8);
+            _3228 = i_2 < (_186_u_iparams.z >> 8);
         }
         else
         {
-            _3120 = _3112;
+            _3228 = _3220;
         }
-        bool _3127;
-        if (_3120)
+        bool _3235;
+        if (_3228)
         {
-            _3127 = (att * strength) > 0.0199999995529651641845703125f;
+            _3235 = (att * strength) > 0.0199999995529651641845703125f;
         }
         else
         {
-            _3127 = _3120;
+            _3235 = _3228;
         }
-        if (_3127)
+        if (_3235)
         {
             float3 side = normalize(float3(-d.y, d.x, 0.0f) + 9.9999997473787516355514526367188e-05f.xxx) * 7.0f;
             float3 param_32 = w;
@@ -1399,17 +1417,17 @@ void frag_main()
             int param_40 = 16;
             float param_41 = frac(jn + 0.5f);
             sh = 0.5f * (trace(param_32, param_33, param_34, param_35, param_36) + trace(param_37, param_38, param_39, param_40, param_41));
-            bool _3185 = cls == 0u;
-            bool _3193;
-            if (_3185)
+            bool _3293 = cls == 0u;
+            bool _3301;
+            if (_3293)
             {
-                _3193 = (_180_u_iparams.w & 512) == 0;
+                _3301 = (_186_u_iparams.w & 512) == 0;
             }
             else
             {
-                _3193 = _3185;
+                _3301 = _3293;
             }
-            if (_3193)
+            if (_3301)
             {
                 float3 param_42 = w;
                 float3 param_43 = lw;
@@ -1417,171 +1435,171 @@ void frag_main()
                 sh = min(sh, 1.0f - (0.85000002384185791015625f * critter_shadow(param_42, param_43, param_44)));
             }
         }
-        acc += ((((_180_u_lcol[i_2].xyz * att) * ndl) * sh) * (water ? 0.25f : 1.0f));
+        acc += ((((_186_u_lcol[i_2].xyz * att) * ndl) * sh) * (water ? 0.25f : 1.0f));
         shade = max(shade, ((1.0f - sh) * att) * strength);
-        bool _3240 = (((!water) && (cls == 0u)) && (!indoor)) && (pave > 0.00999999977648258209228515625f);
-        bool _3248;
-        if (_3240)
+        bool _3348 = (((!water) && (cls == 0u)) && (!indoor)) && (pave > 0.00999999977648258209228515625f);
+        bool _3356;
+        if (_3348)
         {
-            _3248 = (_180_u_params.w > 0.0f) || wet_floor;
+            _3356 = (_186_u_params.w > 0.0f) || wet_floor;
         }
         else
         {
-            _3248 = _3240;
+            _3356 = _3348;
         }
-        if (_3248)
+        if (_3356)
         {
             float2 ls = float2(lp.x, lp.y);
             float2 dd = float2(q) - ls;
             float below = smoothstep(-4.0f, 10.0f, dd.y);
             float streak = exp((((-dd.x) * dd.x) / 60.0f) - ((dd.y * dd.y) / 3200.0f)) * below;
-            glow += ((((_180_u_lcol[i_2].xyz * streak) * 0.1599999964237213134765625f) * _180_u_params.w) * pave);
+            glow += ((((_186_u_lcol[i_2].xyz * streak) * 0.1599999964237213134765625f) * _186_u_params.w) * pave);
             if (wet_floor)
             {
                 float mirror = exp((((-dd.x) * dd.x) / 260.0f) - ((dd.y * dd.y) / 9000.0f)) * below;
                 float pool = exp((-dot(dd, dd)) / 3000.0f);
                 float catchlight = 0.449999988079071044921875f + (0.550000011920928955078125f * stone);
-                glow += (((((_180_u_lcol[i_2].xyz * ((mirror * 0.3499999940395355224609375f) + ((pool * 0.119999997317790985107421875f) * lerp(1.0f, sh, smoothstep(0.0199999995529651641845703125f, 0.0599999986588954925537109375f, att * strength))))) * catchlight) * _180_u_grade.w) * (0.3499999940395355224609375f + (0.64999997615814208984375f * _180_u_params.w))) * pave);
+                glow += (((((_186_u_lcol[i_2].xyz * ((mirror * 0.3499999940395355224609375f) + ((pool * 0.119999997317790985107421875f) * lerp(1.0f, sh, smoothstep(0.0199999995529651641845703125f, 0.0599999986588954925537109375f, att * strength))))) * catchlight) * _186_u_grade.w) * (0.3499999940395355224609375f + (0.64999997615814208984375f * _186_u_params.w))) * pave);
             }
         }
     }
     if (water)
     {
-        float2 pw = float2(q) + _180_u_weather.yz;
+        float2 pw = float2(q) + _186_u_weather.yz;
         float2 wp = float2(pw.x, pw.y * 2.0f);
         float sway = clamp((g_ripple_grad.x * 160.0f) + (g_water_grad.x * 40.0f), -4.0f, 4.0f);
-        float2 param_45 = float2((wp.x / 32.0f) + (_180_u_params.z * 0.300000011920928955078125f), (wp.y / 8.0f) - (_180_u_params.z * 1.10000002384185791015625f));
+        float2 param_45 = float2((wp.x / 32.0f) + (_186_u_params.z * 0.300000011920928955078125f), (wp.y / 8.0f) - (_186_u_params.z * 1.10000002384185791015625f));
         float param_46 = 128.0f;
         float fine = fog_noise(param_45, param_46);
         float glint = 0.20000000298023223876953125f + (1.60000002384185791015625f * smoothstep(0.4000000059604644775390625f, 0.75f, fine));
-        if ((_180_u_iparams.w & 64) != 0)
+        if ((_186_u_iparams.w & 64) != 0)
         {
             sway = 0.0f;
             glint = 1.0f;
         }
-        for (int i_3 = 0; i_3 < (_180_u_iparams.z & 255); i_3++)
+        for (int i_3 = 0; i_3 < (_186_u_iparams.z & 255); i_3++)
         {
-            float4 lp_1 = _180_u_lpos[i_3];
+            float4 lp_1 = _186_u_lpos[i_3];
             float2 dd_1 = float2(q) - float2(lp_1.x, lp_1.y);
             dd_1.x += (sway * smoothstep(0.0f, 60.0f, dd_1.y));
-            float wide = 90.0f + (160.0f * _180_u_grade.w);
+            float wide = 90.0f + (160.0f * _186_u_grade.w);
             if ((dd_1.x * dd_1.x) > (wide * 12.0f))
             {
                 continue;
             }
             float below_1 = smoothstep(-4.0f, 20.0f, dd_1.y);
             float mirror_1 = exp((((-dd_1.x) * dd_1.x) / wide) - ((dd_1.y * dd_1.y) / 16000.0f)) * below_1;
-            glow += ((((_180_u_lcol[i_3].xyz * mirror_1) * 0.4000000059604644775390625f) * glint) * (0.25f + (0.75f * max(_180_u_params.w, _180_u_grade.w))));
+            glow += ((((_186_u_lcol[i_3].xyz * mirror_1) * 0.4000000059604644775390625f) * glint) * (0.25f + (0.75f * max(_186_u_params.w, _186_u_grade.w))));
         }
     }
     float smoke = 0.0f;
-    for (int i_4 = 0; i_4 < (_180_u_iparams.z & 255); i_4++)
+    for (int i_4 = 0; i_4 < (_186_u_iparams.z & 255); i_4++)
     {
-        int lflags = int(_180_u_lcol[i_4].w);
+        int lflags = int(_186_u_lcol[i_4].w);
         if ((lflags & 1) == 0)
         {
             continue;
         }
-        float4 lp_2 = _180_u_lpos[i_4];
+        float4 lp_2 = _186_u_lpos[i_4];
         float2 flame = float2(lp_2.x, lp_2.y - lp_2.z);
         float2 dd_2 = float2(q) - flame;
         float r2 = dot(dd_2, dd_2);
-        glow += ((_180_u_lcol[i_4].xyz * ((exp((-r2) / 260.0f) * 0.3499999940395355224609375f) + (exp((-r2) / 2400.0f) * 0.119999997317790985107421875f))) * (0.3499999940395355224609375f + (0.64999997615814208984375f * _180_u_params.w)));
-        bool _3594 = (lflags & 2) == 0;
-        bool _3602;
-        if (_3594)
+        glow += ((_186_u_lcol[i_4].xyz * ((exp((-r2) / 260.0f) * 0.3499999940395355224609375f) + (exp((-r2) / 2400.0f) * 0.119999997317790985107421875f))) * (0.3499999940395355224609375f + (0.64999997615814208984375f * _186_u_params.w)));
+        bool _3701 = (lflags & 2) == 0;
+        bool _3709;
+        if (_3701)
         {
-            _3602 = frac(_180_u_lcol[i_4].w) > 0.0500000007450580596923828125f;
+            _3709 = frac(_186_u_lcol[i_4].w) > 0.0500000007450580596923828125f;
         }
         else
         {
-            _3602 = _3594;
+            _3709 = _3701;
         }
-        bool _3613;
-        if (_3602)
+        bool _3720;
+        if (_3709)
         {
-            _3613 = _180_u_lcol[i_4].x > (_180_u_lcol[i_4].z + 0.1500000059604644775390625f);
+            _3720 = _186_u_lcol[i_4].x > (_186_u_lcol[i_4].z + 0.1500000059604644775390625f);
         }
         else
         {
-            _3613 = _3602;
+            _3720 = _3709;
         }
-        bool fire = _3613;
-        bool _3622;
+        bool fire = _3720;
+        bool _3729;
         if (fire)
         {
-            _3622 = (_180_u_iparams.w & 1024) == 0;
+            _3729 = (_186_u_iparams.w & 1024) == 0;
         }
         else
         {
-            _3622 = fire;
+            _3729 = fire;
         }
-        bool _3626 = _3622 && (r2 < 40000.0f);
-        bool _3637;
-        if (_3626)
+        bool _3733 = _3729 && (r2 < 40000.0f);
+        bool _3744;
+        if (_3733)
         {
-            _3637 = ((!indoor) || (cls == 3u)) || (cls == 4u);
+            _3744 = ((!indoor) || (cls == 3u)) || (cls == 4u);
         }
         else
         {
-            _3637 = _3626;
+            _3744 = _3733;
         }
-        if (_3637)
+        if (_3744)
         {
             float2 param_47 = float2(q);
             float2 param_48 = flame;
             smoke = max(smoke, fire_smoke(param_47, param_48));
         }
-        bool _3650 = _180_u_weather.x > 0.0f;
-        bool _3661;
-        if (_3650)
+        bool _3757 = _186_u_weather.x > 0.0f;
+        bool _3768;
+        if (_3757)
         {
-            _3661 = ((!indoor) || (cls == 3u)) || (cls == 4u);
+            _3768 = ((!indoor) || (cls == 3u)) || (cls == 4u);
         }
         else
         {
-            _3661 = _3650;
+            _3768 = _3757;
         }
-        bool _3674;
-        if (_3661)
+        bool _3781;
+        if (_3768)
         {
-            bool _3665 = cls != 0u;
-            bool _3672;
-            if (_3665)
+            bool _3772 = cls != 0u;
+            bool _3779;
+            if (_3772)
             {
-                _3672 = ((code >> uint(21)) & 1u) != 0u;
+                _3779 = ((code >> uint(21)) & 1u) != 0u;
             }
             else
             {
-                _3672 = _3665;
+                _3779 = _3772;
             }
-            _3674 = !_3672;
+            _3781 = !_3779;
         }
         else
         {
-            _3674 = _3661;
+            _3781 = _3768;
         }
-        if (_3674)
+        if (_3781)
         {
-            glow += ((((_180_u_lcol[i_4].xyz * exp((-r2) / 16000.0f)) * 0.20000000298023223876953125f) * _180_u_weather.x) * (0.4000000059604644775390625f + (0.60000002384185791015625f * _180_u_params.w)));
+            glow += ((((_186_u_lcol[i_4].xyz * exp((-r2) / 16000.0f)) * 0.20000000298023223876953125f) * _186_u_weather.x) * (0.4000000059604644775390625f + (0.60000002384185791015625f * _186_u_params.w)));
         }
     }
-    float3 m = acc * (0.699999988079071044921875f / max(_180_u_params.x, 0.3499999940395355224609375f));
+    float3 m = acc * (0.699999988079071044921875f / max(_186_u_params.x, 0.3499999940395355224609375f));
     m /= (1.0f.xxx + (m * 0.699999988079071044921875f));
     float3 outc = (src * (1.0f.xxx + (m * 1.5f))) * (1.0f - (0.449999988079071044921875f * min(shade * 1.60000002384185791015625f, 1.0f)));
-    bool _3733 = ((_180_u_params.y > 0.0f) && (cls != 4u)) && (!indoor);
-    bool _3740;
-    if (_3733)
+    bool _3840 = ((_186_u_params.y > 0.0f) && (cls != 4u)) && (!indoor);
+    bool _3847;
+    if (_3840)
     {
-        _3740 = (_180_u_iparams.w & 2) == 0;
+        _3847 = (_186_u_iparams.w & 2) == 0;
     }
     else
     {
-        _3740 = _3733;
+        _3847 = _3840;
     }
-    if (_3740)
+    if (_3847)
     {
-        float3 sd = normalize(_180_u_sundir.xyz);
+        float3 sd = normalize(_186_u_sundir.xyz);
         float3 t1 = normalize(cross(sd, float3(0.0f, 0.0f, 1.0f)));
         float3 t2 = cross(sd, t1);
         float sh_1 = 0.0f;
@@ -1590,7 +1608,7 @@ void frag_main()
             float ang = (float(k_1) + jn) * 2.094395160675048828125f;
             float3 dir = normalize(sd + (((t1 * cos(ang)) + (t2 * sin(ang))) * 0.0350000001490116119384765625f));
             float3 param_49 = w;
-            float3 param_50 = w + (dir * _180_u_sundir.w);
+            float3 param_50 = w + (dir * _186_u_sundir.w);
             uint param_51 = code;
             int param_52 = 18;
             float param_53 = frac(jn + (float(k_1) * 0.333000004291534423828125f));
@@ -1598,83 +1616,83 @@ void frag_main()
         }
         sh_1 *= 0.33329999446868896484375f;
         sh_1 = lerp(sh_1, 1.0f, 0.60000002384185791015625f * leaf);
-        float _3822;
+        float _3929;
         if (cls == 0u)
         {
-            _3822 = 1.0f;
+            _3929 = 1.0f;
         }
         else
         {
-            _3822 = 0.800000011920928955078125f + (0.4000000059604644775390625f * max(dot(n, sd), 0.0f));
+            _3929 = 0.800000011920928955078125f + (0.4000000059604644775390625f * max(dot(n, sd), 0.0f));
         }
-        float facing = _3822;
+        float facing = _3929;
         if (cls == 2u)
         {
             float3 fill = normalize(float3(-sd.x, 1.0f, 0.89999997615814208984375f));
             facing = (0.550000011920928955078125f + (0.5f * max(dot(n, sd), 0.0f))) + (0.37999999523162841796875f * max(dot(n, fill), 0.0f));
         }
         facing = lerp(facing, 1.0f, leaf);
-        outc *= lerp(1.0f, facing * lerp(0.60000002384185791015625f, 1.0f, sh_1), _180_u_params.y);
+        outc *= lerp(1.0f, facing * lerp(0.60000002384185791015625f, 1.0f, sh_1), _186_u_params.y);
     }
-    bool _3870 = cls == 4u;
-    bool _3878;
-    if (!_3870)
+    bool _3977 = cls == 4u;
+    bool _3985;
+    if (!_3977)
     {
-        _3878 = (_180_u_iparams.w & 4) != 0;
+        _3985 = (_186_u_iparams.w & 4) != 0;
     }
     else
     {
-        _3878 = _3870;
+        _3985 = _3977;
     }
-    float _3879;
-    if (_3878)
+    float _3986;
+    if (_3985)
     {
-        _3879 = 0.0f;
+        _3986 = 0.0f;
     }
     else
     {
         float3 param_54 = w;
         uint param_55 = code;
         float param_56 = jn;
-        _3879 = ambient_occlusion(param_54, param_55, param_56);
+        _3986 = ambient_occlusion(param_54, param_55, param_56);
     }
-    float ao = _3879;
+    float ao = _3986;
     outc *= (1.0f - ((0.37999999523162841796875f * ao) * (1.0f - (0.699999988079071044921875f * leaf))));
-    if ((_180_u_iparams.w & 16) == 0)
+    if ((_186_u_iparams.w & 16) == 0)
     {
         if (cls == 0u)
         {
             float3 param_57 = w;
             uint param_58 = code;
             float param_59 = jn;
-            float _3917 = contact_occlusion(param_57, param_58, param_59);
-            float co = _3917;
+            float _4024 = contact_occlusion(param_57, param_58, param_59);
+            float co = _4024;
             outc *= (1.0f - (0.449999988079071044921875f * co));
             ao = max(ao, co);
         }
         else
         {
-            bool _3928 = cls == 1u;
-            bool _3941;
-            if (!_3928)
+            bool _4035 = cls == 1u;
+            bool _4048;
+            if (!_4035)
             {
-                bool _3933 = cls == 3u;
-                bool _3940;
-                if (_3933)
+                bool _4040 = cls == 3u;
+                bool _4047;
+                if (_4040)
                 {
-                    _3940 = ((code >> uint(22)) & 1u) == 0u;
+                    _4047 = ((code >> uint(22)) & 1u) == 0u;
                 }
                 else
                 {
-                    _3940 = _3933;
+                    _4047 = _4040;
                 }
-                _3941 = _3940;
+                _4048 = _4047;
             }
             else
             {
-                _3941 = _3928;
+                _4048 = _4035;
             }
-            if (_3941)
+            if (_4048)
             {
                 float foot = 1.0f - smoothstep(0.0f, (cls == 3u) ? 34.0f : 12.0f, max(w.z, 0.0f));
                 outc *= (1.0f - (((((cls == 3u) ? 0.2800000011920928955078125f : 0.2199999988079071044921875f) * foot) * foot) * (1.0f - leaf)));
@@ -1683,28 +1701,28 @@ void frag_main()
     }
     if (!indoor)
     {
-        outc *= _180_u_grade.xyz;
+        outc *= _186_u_grade.xyz;
     }
     if (wet_floor)
     {
-        outc += (((((float3(0.0350000001490116119384765625f, 0.039999999105930328369140625f, 0.0500000007450580596923828125f) * _180_u_grade.w) * stone) * (1.0f - (0.699999988079071044921875f * _180_u_params.w))) * (1.0f - ao)) * pave);
+        outc += (((((float3(0.0350000001490116119384765625f, 0.039999999105930328369140625f, 0.0500000007450580596923828125f) * _186_u_grade.w) * stone) * (1.0f - (0.699999988079071044921875f * _186_u_params.w))) * (1.0f - ao)) * pave);
     }
-    bool _4001 = cls != 0u;
-    bool _4008;
-    if (_4001)
+    bool _4108 = cls != 0u;
+    bool _4115;
+    if (_4108)
     {
-        _4008 = ((code >> uint(21)) & 1u) != 0u;
+        _4115 = ((code >> uint(21)) & 1u) != 0u;
     }
     else
     {
-        _4008 = _4001;
+        _4115 = _4108;
     }
-    bool revealed = _4008;
+    bool revealed = _4115;
     bool fog_here = ((((!indoor) || (cls == 1u)) || (cls == 3u)) || (cls == 4u)) && (!revealed);
-    if ((_180_u_weather.x > 0.0f) && fog_here)
+    if ((_186_u_weather.x > 0.0f) && fog_here)
     {
-        float2 pw_1 = float2(q) + _180_u_weather.yz;
-        float2 drift = float2(_180_u_params.z * 7.0f, _180_u_params.z * 2.5f);
+        float2 pw_1 = float2(q) + _186_u_weather.yz;
+        float2 drift = float2(_186_u_params.z * 7.0f, _186_u_params.z * 2.5f);
         float2 param_60 = (pw_1 + drift) / 128.0f.xx;
         float param_61 = 32.0f;
         float2 param_62 = (pw_1 + (drift * 1.7999999523162841796875f)) / 64.0f.xx;
@@ -1712,17 +1730,62 @@ void frag_main()
         float n_1 = (0.60000002384185791015625f * fog_noise(param_60, param_61)) + (0.4000000059604644775390625f * fog_noise(param_62, param_63));
         float bank = 0.07999999821186065673828125f + (0.920000016689300537109375f * smoothstep(0.300000011920928955078125f, 0.800000011920928955078125f, n_1));
         float low = exp((-max(w.z, 0.0f)) / 55.0f);
-        float amount = clamp(_180_u_weather.x * (0.0500000007450580596923828125f + ((0.660000026226043701171875f * bank) * low)), 0.0f, 0.800000011920928955078125f);
-        float3 fogc = (float3(0.60000002384185791015625f, 0.63999998569488525390625f, 0.680000007152557373046875f) * lerp(1.0f, 0.36000001430511474609375f, _180_u_params.w)) * _180_u_grade.xyz;
+        float amount = clamp(_186_u_weather.x * (0.0500000007450580596923828125f + ((0.660000026226043701171875f * bank) * low)), 0.0f, 0.800000011920928955078125f);
+        float3 fogc = (float3(0.60000002384185791015625f, 0.63999998569488525390625f, 0.680000007152557373046875f) * lerp(1.0f, 0.36000001430511474609375f, _186_u_params.w)) * _186_u_grade.xyz;
         fogc += ((acc * 0.300000011920928955078125f) / (1.0f + (dot(acc, 0.333000004291534423828125f.xxx) * 0.5f)).xxx);
         outc = lerp(outc, fogc, amount.xxx);
     }
     if (smoke > 0.0f)
     {
-        float3 smokec = (float3(0.62000000476837158203125f, 0.61000001430511474609375f, 0.60000002384185791015625f) * lerp(1.0f, 0.20000000298023223876953125f, _180_u_params.w)) * _180_u_grade.xyz;
+        float3 smokec = (float3(0.62000000476837158203125f, 0.61000001430511474609375f, 0.60000002384185791015625f) * lerp(1.0f, 0.20000000298023223876953125f, _186_u_params.w)) * _186_u_grade.xyz;
         outc = lerp(outc, smokec, (smoke * 0.5f).xxx);
     }
     outc += glow;
+    if (((_186_u_iparams.w & 2048) == 0) && (cls != 4u))
+    {
+        int foot_1 = (int(code & 65535u) + _186_u_iparams.x) & 65535;
+        if (foot_1 >= 32768)
+        {
+            foot_1 -= 65536;
+        }
+        float _4281;
+        if (cls == 0u)
+        {
+            _4281 = -1000000.0f;
+        }
+        else
+        {
+            _4281 = float(foot_1) - ((cls == 3u) ? 24.0f : 4.0f);
+        }
+        float front = _4281;
+        for (int i_5 = 0; i_5 < int(_186_u_weather.w); i_5++)
+        {
+            float4 c = _186_u_candle[i_5];
+            float2 v = (float2(q) + 0.5f.xx) - c.xy;
+            float2 g = v + float2(0.0f, 3.0f);
+            float r2_1 = dot(g, g);
+            bool _4328 = r2_1 > 1600.0f;
+            bool _4336;
+            if (!_4328)
+            {
+                _4336 = front > c.z;
+            }
+            else
+            {
+                _4336 = _4328;
+            }
+            if (_4336)
+            {
+                continue;
+            }
+            float breathe = 1.0f + (0.100000001490116119384765625f * sin((_186_u_params.z + (c.w * 97.0f)) * 7.30000019073486328125f));
+            outc += ((float3(1.0f, 0.699999988079071044921875f, 0.3400000035762786865234375f) * ((0.2599999904632568359375f * exp((-r2_1) / 30.0f)) + (0.0900000035762786865234375f * exp((-r2_1) / 220.0f)))) * breathe);
+            float2 param_64 = v;
+            float param_65 = c.w;
+            float4 f = candle_flame(param_64, param_65);
+            outc = lerp(outc, f.xyz, f.w.xxx);
+        }
+    }
     frag = float4(min(outc, 1.0f.xxx), 1.0f);
 }
 

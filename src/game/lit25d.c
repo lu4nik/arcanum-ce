@@ -6,6 +6,7 @@
 #include "game/highres_config.h"
 #include "game/light.h"
 #include "game/location.h"
+#include "game/map.h"
 #include "game/object.h"
 #include "game/roof.h"
 #include "game/sector.h"
@@ -48,6 +49,7 @@ static LitEmitter lit25d_emitters[LIT25D_MAX_EMITTERS];
 static int lit25d_tile_x;
 static int lit25d_tile_y;
 static void lit25d_add_emitters(TigLit25dFrame* frame, int num_static);
+static void lit25d_add_candles(TigLit25dFrame* frame, SectorListNode* sectors, const bool* fixed, int num_static);
 
 static void lit25d_destroy_buffer(void)
 {
@@ -464,6 +466,7 @@ static bool lit25d_provide(TigLit25dFrame* frame)
     }
 
     frame->num_lights = 0;
+    bool fixed[TIG_LIT25D_MAX_LIGHTS] = { false };
 
     screen_rect.x = -LIT25D_MARGIN - 200;
     screen_rect.y = -LIT25D_MARGIN - 200;
@@ -529,14 +532,17 @@ static bool lit25d_provide(TigLit25dFrame* frame)
             // Warm lights are flames (torches, candles, gas): they breathe.
             l->flicker = r > b + 40 ? 0.09f : 0.02f;
             l->indoor = tig_art_tile_id_type_get(tile_art_id_at(light->loc)) == 0;
+            fixed[frame->num_lights - 1] = true;
             // A light someone carries (a miner's helmet lamp, a lantern) is
             // no open fire: it breathes a little but gives no smoke (the
             // shader takes flicker > 0.05 for a fire).
             if (light->obj != OBJ_HANDLE_NULL
                 && (obj_type_is_critter(obj_field_int32_get(light->obj, OBJ_F_TYPE))
-                    || obj_type_is_item(obj_field_int32_get(light->obj, OBJ_F_TYPE)))
-                && l->flicker > 0.04f) {
-                l->flicker = 0.04f;
+                    || obj_type_is_item(obj_field_int32_get(light->obj, OBJ_F_TYPE)))) {
+                fixed[frame->num_lights - 1] = false;
+                if (l->flicker > 0.04f) {
+                    l->flicker = 0.04f;
+                }
             }
 
             // Near-white lamps read as LEDs; nudge them towards gaslight.
@@ -552,6 +558,7 @@ static bool lit25d_provide(TigLit25dFrame* frame)
 
         sector_unlock(node->sec);
     }
+    lit25d_add_candles(frame, sectors, fixed, frame->num_lights);
     sector_list_destroy(sectors);
 
     lit25d_add_emitters(frame, frame->num_lights);
@@ -669,6 +676,156 @@ void lit25d_emit(const TigArtBlitInfo* blit_info)
         }
     }
     lit25d_emitters[slot].seen = now;
+}
+
+// Candlesticks (art/scenery/candlestand1-4) are drawn without a flame, though
+// a light burns next to them. Where such a light is on, the pass draws a flame
+// on every wick. Wicks are relative to the sprite's hot spot.
+#define LIT25D_MAX_STANDS 64
+#define LIT25D_CANDLE_FIRST_NUM 2
+#define LIT25D_CANDLE_REACH 45.0f
+typedef struct LitCandleStand {
+    int64_t loc;
+    int offset_x;
+    int offset_y;
+    float scale;
+    int kind;
+} LitCandleStand;
+
+static const struct {
+    int count;
+    float wicks[3][2];
+} lit25d_candle_kinds[4] = {
+    { 3, { { 17.0f, -78.0f }, { 2.5f, -75.0f }, { -13.0f, -61.0f } } },
+    { 3, { { -15.5f, -76.0f }, { 0.0f, -73.0f }, { 17.0f, -61.0f } } },
+    { 3, { { 1.5f, -73.0f }, { 23.0f, -70.0f }, { -20.5f, -66.0f } } },
+    { 1, { { 0.5f, -62.0f } } },
+};
+
+// Is the candle under this wick on top in the G-buffer? A wall right in front
+// of a candlestick often has the same base line as one behind it, so comparing
+// bases does not tell whether the candle is hidden; its own pixels do.
+static bool lit25d_candle_seen(const TigLit25dFrame* frame, int wx, int wy, int base_y)
+{
+    for (int y = wy + 1; y <= wy + 4; y++) {
+        for (int x = wx - 1; x <= wx + 1; x++) {
+            if (x < 0 || y < 0 || x >= frame->width || y >= frame->height) {
+                continue;
+            }
+            uint32_t code = frame->gbuf[(size_t)y * (size_t)frame->gbuf_pitch + (size_t)x];
+            int anchor = (int16_t)(uint16_t)((code & 0xFFFFu) + (uint32_t)frame->origin_y);
+            if (((code >> 16) & 15u) == TIG_LIT25D_CLASS_OBJECT && anchor >= base_y - 1 && anchor <= base_y + 1) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void lit25d_add_candles(TigLit25dFrame* frame, SectorListNode* sectors, const bool* fixed, int num_static)
+{
+    static LitCandleStand stands[LIT25D_MAX_STANDS];
+    static int num_stands;
+    static Uint64 scanned;
+    static int scanned_map = -1;
+    static int64_t scanned_x;
+    static int64_t scanned_y;
+    Uint64 now = SDL_GetTicks();
+    int64_t x;
+    int64_t y;
+
+    // Walking all objects every frame is wasteful: scan a few times a second,
+    // and at once when the view jumps.
+    location_xy(0, &x, &y);
+    if (scanned_map != map_current_map() || now - scanned > 250
+        || x - scanned_x > 200 || scanned_x - x > 200
+        || y - scanned_y > 200 || scanned_y - y > 200) {
+        scanned_map = map_current_map();
+        scanned = now;
+        scanned_x = x;
+        scanned_y = y;
+        num_stands = 0;
+        for (SectorListNode* node = sectors; node != NULL; node = node->next) {
+            Sector* sector;
+            if (!sector_lock(node->sec, &sector)) {
+                continue;
+            }
+            for (int tile = 0; tile < 4096; tile++) {
+                for (ObjectNode* on = sector->objects.heads[tile]; on != NULL; on = on->next) {
+                    if (num_stands >= LIT25D_MAX_STANDS
+                        || obj_field_int32_get(on->obj, OBJ_F_TYPE) != OBJ_TYPE_SCENERY
+                        || (obj_field_int32_get(on->obj, OBJ_F_FLAGS) & (OF_DESTROYED | OF_OFF | OF_DONTDRAW | OF_SHRUNK)) != 0) {
+                        continue;
+                    }
+                    tig_art_id_t art_id = obj_field_int32_get(on->obj, OBJ_F_CURRENT_AID);
+                    if (tig_art_type(art_id) != TIG_ART_TYPE_SCENERY
+                        || tig_art_scenery_id_type_get(art_id) != TIG_ART_SCENERY_TYPE_METAL_MEDIUM) {
+                        continue;
+                    }
+                    int kind = (int)tig_art_num_get(art_id) - LIT25D_CANDLE_FIRST_NUM;
+                    if (kind < 0 || kind >= 4) {
+                        continue;
+                    }
+                    int64_t loc = obj_field_int64_get(on->obj, OBJ_F_LOCATION);
+                    location_xy(loc, &x, &y);
+                    if (x < -LIT25D_MARGIN || y < -LIT25D_MARGIN || x > frame->width || y > frame->height) {
+                        continue;
+                    }
+                    LitCandleStand* s = &stands[num_stands++];
+                    s->loc = loc;
+                    s->offset_x = obj_field_int32_get(on->obj, OBJ_F_OFFSET_X);
+                    s->offset_y = obj_field_int32_get(on->obj, OBJ_F_OFFSET_Y);
+                    s->scale = (float)obj_field_int32_get(on->obj, OBJ_F_BLIT_SCALE) / 100.0f;
+                    s->kind = kind;
+                }
+            }
+            sector_unlock(node->sec);
+        }
+    }
+
+    for (int i = 0; i < num_stands; i++) {
+        const LitCandleStand* s = &stands[i];
+        location_xy(s->loc, &x, &y);
+        float bx = (float)(x + s->offset_x + 40 + LIT25D_MARGIN);
+        float by = (float)(y + s->offset_y + 20 + LIT25D_MARGIN);
+
+        // Lit when a fixed light stands with it, at its foot or at its flame
+        // (a lamp someone carries past does not light it).
+        float nearest = 1e9f;
+        for (int k = 0; k < num_static; k++) {
+            float dx = frame->lights[k].x - bx;
+            float dy = frame->lights[k].y - by;
+            float d_foot = dx * dx + dy * dy * 4.0f;
+            float d_flame = dx * dx + (dy + 70.0f) * (dy + 70.0f);
+            float d = d_foot < d_flame ? d_foot : d_flame;
+            if (fixed[k] && d < nearest) {
+                nearest = d;
+            }
+        }
+        {
+            static Uint64 logged;
+            if (SDL_getenv("ARCANUM_LIT25D_LOG") != NULL && (now - logged > 3000 || now == logged)) {
+                logged = now;
+                tig_debug_printf("Lit25d: candlestick %d at %.0f,%.0f, nearest light %.0f px\n", s->kind + 1, bx - LIT25D_MARGIN, by - LIT25D_MARGIN, sqrtf(nearest));
+            }
+        }
+        if (nearest > LIT25D_CANDLE_REACH * LIT25D_CANDLE_REACH) {
+            continue;
+        }
+
+        for (int k = 0; k < lit25d_candle_kinds[s->kind].count && frame->num_candles < TIG_LIT25D_MAX_CANDLES; k++) {
+            float wx = bx + lit25d_candle_kinds[s->kind].wicks[k][0] * s->scale;
+            float wy = by + lit25d_candle_kinds[s->kind].wicks[k][1] * s->scale;
+            if (!lit25d_candle_seen(frame, (int)wx, (int)wy, (int)by)) {
+                continue;
+            }
+            TigLit25dCandle* c = &frame->candles[frame->num_candles++];
+            c->x = wx;
+            c->y = wy;
+            c->ground_y = by;
+            c->seed = (float)(((uint64_t)s->loc * 7u + (uint64_t)(s->loc >> 32) * 13u + (uint64_t)k * 37u) % 101u) / 101.0f;
+        }
+    }
 }
 
 // Turns live emitters into lights (called from the provider).

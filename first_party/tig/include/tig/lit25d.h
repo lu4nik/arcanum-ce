@@ -16,6 +16,7 @@ extern "C" {
 #endif
 
 #define TIG_LIT25D_MAX_LIGHTS 64
+#define TIG_LIT25D_MAX_CANDLES 64
 
 // G-buffer encoding (low 24 bits of each pixel).
 #define TIG_LIT25D_CLASS_SHIFT 16
@@ -53,6 +54,14 @@ typedef struct TigLit25dLight {
     bool indoor; // stands in a building: a fire there gives no smoke
 } TigLit25dLight;
 
+// A burning candle: the pass draws a small flame on its wick.
+typedef struct TigLit25dCandle {
+    float x; // window coords of the wick
+    float y;
+    float ground_y; // screen Y of the candlestick's base, for what stands in front
+    float seed; // 0..1, so neighbours don't flicker together
+} TigLit25dCandle;
+
 typedef struct TigLit25dFrame {
     const uint32_t* gbuf;
     int gbuf_pitch; // in pixels
@@ -75,6 +84,8 @@ typedef struct TigLit25dFrame {
     int tile_y;
     int num_lights;
     TigLit25dLight lights[TIG_LIT25D_MAX_LIGHTS];
+    int num_candles;
+    TigLit25dCandle candles[TIG_LIT25D_MAX_CANDLES];
 } TigLit25dFrame;
 
 typedef bool (*TigLit25dProvider)(TigLit25dFrame* frame);

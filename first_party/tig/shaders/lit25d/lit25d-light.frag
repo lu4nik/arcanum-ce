@@ -12,7 +12,8 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
     vec4 u_hd;        // HD tiles: x, y = a tile's top-left (G-buffer), z = scale, w = layers
     vec4 u_lpos[64];  // x, y (G-buffer), z, radius
     vec4 u_lcol[64];  // rgb, a = flicker + 1 (visible flame) + 2 (in a building)
-    vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096), w unused
+    vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096), w = candles
+    vec4 u_candle[64]; // xy = wick (G-buffer), z = foot of the stand, w = seed
 };
 #define u_origin u_iparams.x
 #define u_mode u_iparams.y
@@ -417,6 +418,21 @@ float fire_smoke(vec2 qf, vec2 flame) {
     return body * along * (0.35 + 0.65 * n);
 }
 
+// Candle flame on a wick at the origin: rgb = colour, a = coverage. About 7
+// game pixels tall, leaning and stretching a little.
+vec4 candle_flame(vec2 v, float seed) {
+    float t = u_time + seed * 97.0;
+    float tall = 7.0 + 0.5 * sin(t * 7.3) + 0.4 * sin(t * 11.9 + 1.3);
+    float up = (0.8 - v.y) / tall;
+    if (up <= 0.0 || up >= 1.0) return vec4(0.0);
+    float lean = (0.7 * sin(t * 2.1) + 0.4 * sin(t * 5.3 + 2.0)) * up * up;
+    float wide = 1.75 * pow(sin(3.14159 * pow(up, 0.6)), 0.8);
+    float d = abs(v.x - lean) / max(wide, 0.05);
+    float body = clamp((1.0 - d) * wide + 0.35, 0.0, 1.0) * smoothstep(0.0, 0.15, up);
+    float core = max(1.0 - d * 1.1, 0.0) * (1.0 - 0.6 * up);
+    return vec4(1.0, 0.70 + 0.27 * core, 0.26 + 0.60 * core, body);
+}
+
 // How much a patch of ground looks like stone rather than grass or earth:
 // grey around this pixel. The game marks some paving at canal edges as
 // natural ground; by their look they still get the wet street's sheen.
@@ -715,5 +731,23 @@ void main() {
         outc = mix(outc, smokec, smoke * 0.5);
     }
     outc += glow;
+    // Candles (ARCANUM_LIT25D_SKIP bit 2048 off). The game drew its
+    // candlesticks without a flame. Things nearer to the viewer hide it.
+    if ((u_skip & 2048) == 0 && cls != 4u) {
+        int foot = (int(code & 0xFFFFu) + u_origin) & 0xFFFF;
+        if (foot >= 32768) foot -= 65536;
+        float front = cls == 0u ? -1e6 : float(foot) - (cls == 3u ? 24.0 : 4.0);
+        for (int i = 0; i < int(u_weather.w); i++) {
+            vec4 c = u_candle[i];
+            vec2 v = vec2(q) + 0.5 - c.xy;
+            vec2 g = v + vec2(0.0, 3.0);
+            float r2 = dot(g, g);
+            if (r2 > 1600.0 || front > c.z) continue;
+            float breathe = 1.0 + 0.10 * sin((u_time + c.w * 97.0) * 7.3);
+            outc += vec3(1.0, 0.70, 0.34) * (0.26 * exp(-r2 / 30.0) + 0.09 * exp(-r2 / 220.0)) * breathe;
+            vec4 f = candle_flame(v, c.w);
+            outc = mix(outc, f.rgb, f.a);
+        }
+    }
     frag = vec4(min(outc, vec3(1.0)), 1.0);
 }

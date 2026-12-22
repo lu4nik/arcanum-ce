@@ -52,7 +52,8 @@ typedef struct LitUniforms {
     float hd[4]; // tile top-left x, y (G-buffer), scale, layers
     float lpos[TIG_LIT25D_MAX_LIGHTS * 4];
     float lcol[TIG_LIT25D_MAX_LIGHTS * 4];
-    float weather[4]; // fog, world offset x, y (mod 4096)
+    float weather[4]; // fog, world offset x, y (mod 4096), number of candles
+    float candle[TIG_LIT25D_MAX_CANDLES * 4];
 } LitUniforms;
 
 static SDL_GPUDevice* lit_device;
@@ -676,7 +677,14 @@ static void lit_fill_uniforms(void)
     u->weather[0] = lit_frame.fog;
     u->weather[1] = lit_frame.world_x;
     u->weather[2] = lit_frame.world_y;
-    u->weather[3] = 0.0f;
+    u->weather[3] = (float)lit_frame.num_candles;
+    for (int i = 0; i < lit_frame.num_candles; i++) {
+        const TigLit25dCandle* c = &lit_frame.candles[i];
+        u->candle[i * 4 + 0] = c->x;
+        u->candle[i * 4 + 1] = c->y;
+        u->candle[i * 4 + 2] = c->ground_y;
+        u->candle[i * 4 + 3] = c->seed;
+    }
     for (int i = 0; i < n; i++) {
         const TigLit25dLight* l = &lit_frame.lights[i];
         u->lpos[i * 4 + 0] = l->x;
