@@ -1595,6 +1595,28 @@ bool gamelib_saveinfo_save(GameSaveInfo* save_info)
     return success;
 }
 
+// FIX: The strings are stored without a terminator and the original code did
+// not add one, so a short save name showed the tail of the longer one loaded
+// into the same struct before it. Overlong strings are cut to fit.
+static bool gamelib_saveinfo_read_string(TigFile* stream, int size, char* str, size_t capacity)
+{
+    int len = SDL_min(size, (int)capacity - 1);
+
+    str[0] = '\0';
+
+    if (size < 0) {
+        return false;
+    }
+
+    if (len != 0 && tig_file_fread(str, len, 1, stream) != 1) {
+        return false;
+    }
+
+    str[len] = '\0';
+
+    return size == len || tig_file_fseek(stream, size - len, SEEK_CUR) == 0;
+}
+
 // 0x404270
 bool gamelib_saveinfo_load(const char* name, GameSaveInfo* save_info)
 {
@@ -1621,10 +1643,10 @@ bool gamelib_saveinfo_load(const char* name, GameSaveInfo* save_info)
         if (tig_file_fread(&(save_info->version), sizeof(save_info->version), 1, stream) != 1) break;
 
         if (tig_file_fread(&size, sizeof(size), 1, stream) != 1) break;
-        if (tig_file_fread(save_info->module_name, size, 1, stream) != 1) break;
+        if (!gamelib_saveinfo_read_string(stream, size, save_info->module_name, sizeof(save_info->module_name))) break;
 
         if (tig_file_fread(&size, sizeof(size), 1, stream) != 1) break;
-        if (tig_file_fread(save_info->pc_name, size, 1, stream) != 1) break;
+        if (!gamelib_saveinfo_read_string(stream, size, save_info->pc_name, sizeof(save_info->pc_name))) break;
 
         if (tig_file_fread(&(save_info->map), sizeof(save_info->map), 1, stream) != 1) break;
         if (tig_file_fread(&(save_info->datetime), sizeof(save_info->datetime), 1, stream) != 1) break;
@@ -1634,7 +1656,7 @@ bool gamelib_saveinfo_load(const char* name, GameSaveInfo* save_info)
         if (tig_file_fread(&(save_info->story_state), sizeof(save_info->story_state), 1, stream) != 1) break;
 
         if (tig_file_fread(&size, sizeof(size), 1, stream) != 1) break;
-        if (size != 0 && tig_file_fread(save_info->description, size, 1, stream) != 1) break;
+        if (!gamelib_saveinfo_read_string(stream, size, save_info->description, sizeof(save_info->description))) break;
 
         success = true;
     } while (0);
