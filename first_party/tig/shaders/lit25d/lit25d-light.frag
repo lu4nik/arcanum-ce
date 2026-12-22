@@ -12,7 +12,7 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
     vec4 u_hd;        // HD tiles: x, y = a tile's top-left (G-buffer), z = scale, w = layers
     vec4 u_lpos[64];  // x, y (G-buffer), z, radius
     vec4 u_lcol[64];  // rgb, a = flicker
-    vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096), w = dust
+    vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096), w unused
 };
 #define u_origin u_iparams.x
 #define u_mode u_iparams.y
@@ -341,8 +341,7 @@ vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
 }
 
 // Wind. Gusts are world-anchored noise blown along a slowly turning
-// direction; foliage sways inside its own silhouette, grass ripples, and in
-// dry weather a few dust motes drift outdoors.
+// direction; foliage sways inside its own silhouette.
 vec2 wind_dir() {
     float a = 0.35 + 0.5 * sin(u_time * 0.013);
     return vec2(cos(a), sin(a));
@@ -378,15 +377,6 @@ vec3 wind_foliage(ivec2 p, ivec2 q, uint code, vec3 src) {
     if (leaf_of(ca) < 0.25 || leaf_of(cb) < 0.25) return src;
     return mix(ca, cb, f);
 }
-// Dust motes: a few soft specks per cell, carried by the wind.
-// Dust: faint drifts of dust blown across the ground in gusts. Returns how
-// much of the scene they veil (0..1).
-float wind_dust(vec2 wp, float gust) {
-    vec2 m = wp - wind_dir() * u_time * 90.0;
-    float n = fog_noise(m / 128.0, 32.0) * 0.65 + fog_noise(m / 32.0, 128.0) * 0.35;
-    return smoothstep(0.5, 0.85, n) * gust;
-}
-
 // Sharp shadow of a character on the ground from a lamp: the straight line
 // from the ground point to the lamp is sampled by height, densely where
 // people are, and a character pixel whose foot depth matches blocks it.
@@ -721,9 +711,9 @@ void main() {
         vec2 drift = vec2(u_time * 7.0, u_time * 2.5);
         float n = 0.6 * fog_noise((pw + drift) / 128.0, 32.0)
             + 0.4 * fog_noise((pw + drift * 1.8) / 64.0, 64.0);
-        float bank = 0.35 + 0.65 * smoothstep(0.25, 0.8, n);
+        float bank = 0.08 + 0.92 * smoothstep(0.3, 0.8, n);
         float low = exp(-max(w.z, 0.0) / 55.0);
-        float amount = clamp(u_fog * (0.12 + 0.62 * bank * low), 0.0, 0.8);
+        float amount = clamp(u_fog * (0.05 + 0.66 * bank * low), 0.0, 0.8);
         vec3 fogc = vec3(0.60, 0.64, 0.68) * mix(1.0, 0.18, u_night) * u_grade.xyz;
         fogc += acc * 0.30 / (1.0 + dot(acc, vec3(0.333)) * 0.5);
         outc = mix(outc, fogc, amount);
@@ -734,11 +724,5 @@ void main() {
         outc = mix(outc, smokec, smoke * 0.5);
     }
     outc += glow;
-    // Dust in dry weather, outdoors, faint at night.
-    if ((u_skip & 256) == 0 && !indoor && u_wet <= 0.0 && cls != 4u && u_weather.w > 0.0) {
-        float dust = wind_dust(wind_wp, smoothstep(0.4, 0.9, gust) * min(u_weather.w, 3.0));
-        vec3 dustc = vec3(0.80, 0.72, 0.58) * u_grade.xyz;
-        outc = mix(outc, dustc, dust * 0.07 * (1.0 - 0.8 * u_night) * (1.0 - u_fog));
-    }
     frag = vec4(min(outc, vec3(1.0)), 1.0);
 }

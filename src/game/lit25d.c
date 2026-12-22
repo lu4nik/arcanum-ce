@@ -424,7 +424,6 @@ static bool lit25d_provide(TigLit25dFrame* frame)
         frame->grade[2] = (1.0f - 0.15f * golden) * (1.0f + 0.08f * night);
         frame->wet = weather_wetness();
         frame->fog = weather_fog();
-        frame->dust = weather_dust();
         weather_world_offset(-(float)LIT25D_MARGIN, -(float)LIT25D_MARGIN, &frame->world_x, &frame->world_y);
     }
 

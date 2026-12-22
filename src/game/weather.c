@@ -131,19 +131,18 @@ static float weather_forecast(void)
 }
 
 // Climate of the world map region the player is in (its terrain type):
-// how often and how hard it rains, how often there is morning fog, and how
-// much dust the wind carries. Snowy regions get no rain (Stillwater, the
-// northern mountains), deserts hardly any.
+// how often and how hard it rains, and how often there is morning fog.
+// Snowy regions get no rain (Stillwater, the northern mountains), deserts
+// hardly any.
 typedef struct WeatherClimate {
     float rain; // multiplies the rain forecast; 0 = never rains
     float fog; // chance of a foggy morning
-    float dust;
     bool snow; // falls as snow
 } WeatherClimate;
 
 static WeatherClimate weather_climate(void)
 {
-    WeatherClimate c = { 1.0f, 0.33f, 1.0f, false };
+    WeatherClimate c = { 1.0f, 0.33f, false };
     int64_t pc_obj = player_get_local_pc_obj();
     if (pc_obj == OBJ_HANDLE_NULL) {
         return c;
@@ -159,7 +158,6 @@ static WeatherClimate weather_climate(void)
     case TERRAIN_TYPE_SNOWY_MOUNTAINS:
         // It snows instead, a little more often than it rains elsewhere.
         c.rain = 1.2f;
-        c.dust = 0.0f;
         c.snow = true;
         break;
     case TERRAIN_TYPE_DESERT:
@@ -168,22 +166,15 @@ static WeatherClimate weather_climate(void)
     case TERRAIN_TYPE_SCORCHED_EARTH:
         c.rain = 0.15f;
         c.fog = 0.0f;
-        c.dust = 3.0f;
         break;
     case TERRAIN_TYPE_SWAMPS:
         c.rain = 1.2f;
         c.fog = 0.66f;
-        c.dust = 0.2f;
         break;
     case TERRAIN_TYPE_TROPICAL_JUNGLE:
     case TERRAIN_TYPE_TROPICAL_MOUNTAINS:
         c.rain = 1.4f;
         c.fog = 0.5f;
-        c.dust = 0.3f;
-        break;
-    case TERRAIN_TYPE_PLAINS:
-    case TERRAIN_TYPE_DEFORESTED:
-        c.dust = 1.6f;
         break;
     default:
         break;
@@ -191,7 +182,7 @@ static WeatherClimate weather_climate(void)
     return c;
 }
 
-static WeatherClimate weather_here = { 1.0f, 0.33f, 1.0f, false };
+static WeatherClimate weather_here = { 1.0f, 0.33f, false };
 // What the drops on screen are: snowflakes or raindrops.
 static bool weather_drops_snow;
 
@@ -844,12 +835,4 @@ static void weather_sound_exit(void)
         weather_audio_stream = NULL;
     }
     SDL_SetAtomicInt(&weather_audio_gain_target, 0);
-}
-
-float weather_dust(void)
-{
-    if (!map_is_valid() || map_current_map() != map_by_type(MAP_TYPE_START_MAP)) {
-        return 0.0f;
-    }
-    return weather_climate().dust;
 }

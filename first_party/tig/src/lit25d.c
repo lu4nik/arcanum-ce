@@ -644,7 +644,7 @@ static void lit_fill_uniforms(void)
     u->weather[0] = lit_frame.fog;
     u->weather[1] = lit_frame.world_x;
     u->weather[2] = lit_frame.world_y;
-    u->weather[3] = lit_frame.dust;
+    u->weather[3] = 0.0f;
     for (int i = 0; i < n; i++) {
         const TigLit25dLight* l = &lit_frame.lights[i];
         u->lpos[i * 4 + 0] = l->x;
