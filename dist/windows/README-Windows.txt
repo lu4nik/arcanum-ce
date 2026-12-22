@@ -8,11 +8,14 @@ A fan project, not affiliated with the upstream project: please report
 problems at https://github.com/lu4nik/arcanum-ua/issues, not upstream.
 
 The fork is played and tested on a Mac; this Windows build is compiled by
-GitHub Actions from the same source and has had little testing on Windows.
+GitHub Actions from the same source and gets a shorter check on Windows.
 Feedback welcome. You need your own copy of the game (GOG or Steam).
 
 1. Copy arcanum-ce.exe and the HighRes folder into the game folder (next to
    the original Arcanum.exe). Nothing of the original is replaced.
+   Updating: HighRes\config.ini and HighRes\gamepad.bmp are replaced, so keep
+   your own config.ini, and copy the button chart of a translation back
+   (the Ukrainian one is in the arcanum-ua archive).
 2. Start arcanum-ce.exe. The exe is not signed, so Windows SmartScreen may
    warn about it: "More info" -> "Run anyway".
 3. Movies play through the game's own binkw32.dll (this is a 32-bit build
@@ -20,7 +23,8 @@ Feedback welcome. You need your own copy of the game (GOG or Steam).
 
 Works with the Unofficial Arcanum Patch 2.0.2 data (its exe patches are built
 in; "UAP Rules" option in the video tab, on by default). If you change the
-set of .dat files, delete data\proto once so the game rebuilds it.
+set of .dat files, delete data\proto once so the game rebuilds it. The map
+cache (modules\Arcanum\maps) is rebuilt by itself.
 
 Settings: HighRes\config.ini (or Options > Video in game); F9 cycles the
 smoothing filters. For smoothing pick ScaleFX (needs Direct3D 12 or Vulkan;
@@ -33,7 +37,8 @@ like carries between them (set it to "available offline"). The game itself
 does not go online. The newer save goes over; if two computers made different
 saves under one number, both are kept, one under a new number. Replaced saves
 are kept in Save\sync-backup (the last 20). Deleting a save does not delete it
-on the other computer.
+on the other computer. A start takes longer when new saves have to be
+downloaded first.
 
 What the fork adds over upstream CE (see the repository for details):
 - Engine bug fixes: 50 places where CE behaved differently from the original
