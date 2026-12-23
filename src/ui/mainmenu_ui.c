@@ -1757,6 +1757,11 @@ bool mainmenu_ui_handle(void)
                     gamelib_saveinfo_exit(&mainmenu_ui_gsi);
                     mainmenu_ui_gsi_loaded = false;
                 }
+                // Local test hook: ARCANUM_PC_NAME=<name in the game's own
+                // code page> renames the character in memory, for screenshots.
+                if (SDL_getenv("ARCANUM_PC_NAME") != NULL && player_get_local_pc_obj() != OBJ_HANDLE_NULL) {
+                    obj_field_string_set(player_get_local_pc_obj(), OBJ_F_PC_PLAYER_NAME, SDL_getenv("ARCANUM_PC_NAME"));
+                }
                 continue;
             }
             tig_debug_printf("Autoload: cannot read save %s\n", autoload);

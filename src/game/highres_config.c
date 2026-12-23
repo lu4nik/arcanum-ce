@@ -48,6 +48,11 @@ void highres_config_load(void)
         highres_config_set_save_sync(SDL_getenv("ARCANUM_SAVE_SYNC"));
     }
 
+    // Local test hook: ARCANUM_SHOW_FPS=0/1 overrides "ShowFPS".
+    if (SDL_getenv("ARCANUM_SHOW_FPS") != NULL) {
+        highres_config.show_fps = SDL_atoi(SDL_getenv("ARCANUM_SHOW_FPS")) != 0;
+    }
+
     // Local test hook: ARCANUM_BACKDROP=0/1 overrides "Backdrop".
     if (SDL_getenv("ARCANUM_BACKDROP") != NULL) {
         highres_config.backdrop = SDL_atoi(SDL_getenv("ARCANUM_BACKDROP")) != 0;
