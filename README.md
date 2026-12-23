@@ -1,4 +1,4 @@
-# Arcanum CE — macOS fork (lu4nik)
+# Arcanum CE — lu4nik's fork for macOS and Windows
 
 A fan project. I play Arcanum on a Mac, mostly with the
 [Ukrainian translation](https://github.com/lu4nik/arcanum-ua), and this is the engine build I keep
@@ -15,8 +15,23 @@ Built on [Arcanum: Community Edition](https://github.com/alexbatalov/arcanum-ce)
 reimplementation of the engine that makes all of this possible; this is a modified build, free for
 non-commercial use under the same [Sustainable Use License](LICENSE.md).
 
+## Screenshots
+
+The optional 2.5D lighting and weather, off and on (Shift+F9 in game):
+
+| off | on |
+|---|---|
+| ![Room by candlelight, lighting off](docs/screenshots/candles-off.jpg) | ![The same room, lighting on](docs/screenshots/candles-on.jpg) |
+| ![Bridge at night, lighting off](docs/screenshots/rain-off.jpg) | ![The same bridge in the rain, lighting and weather on](docs/screenshots/rain-on.jpg) |
+
 ## What is in this fork
 
+- **2.5D lighting and weather** (experimental, off by default): lamps, candles and fires light the
+  scene and cast shadows; moving water with reflections; rain, snow and fog that follow the region;
+  wind in the trees. Options › Video › 2.5D Lighting or **Shift+F9**; **Shift+F11** cycles the weather.
+- **Saves on several computers:** `SaveSync` keeps them in step through a folder of Google Drive,
+  iCloud, Syncthing or the like; the game itself does not go online. The rules are in the README of
+  the release archive. Off by default.
 - **Engine bug fixes.** 50 places where CE behaved differently from the original `Arcanum.exe`,
   found by checking dialogue, scripts, combat, AI, items, spells and stats against its disassembly
   (inverted dialogue conditions, script actions that also ran the next action, a divide that added,
@@ -34,7 +49,10 @@ non-commercial use under the same [Sustainable Use License](LICENSE.md).
 - **Translated games:** NPC prototypes rebuilt from a translated `rules/npc.txt` keep their gender,
   race, stats and spells; generic NPCs placed from an opposite-sex template get a description of
   their own gender.
-- **Automatic resolution** and in-game Options › Video › Scale and Smoothing.
+- **Automatic resolution** and in-game Options › Video › Scale and Smoothing; wood instead of black
+  around the menu screens.
+- **Honest hit chance:** the figure shown when aiming counts the target's Dodge.
+- **The map cache rebuilds itself** when a patch such as UAP is installed or updated.
 - **Movies play on macOS.** Bink videos (logos, intro, story cutscenes, endings) are decoded with a
   minimal static FFmpeg (only the Bink demuxer and decoders), with sound.
 - **Sharp, filtered scaling.** The low-res frame is scaled to the screen without blur; optional
@@ -55,13 +73,16 @@ non-commercial use under the same [Sustainable Use License](LICENSE.md).
 
 Tested on macOS (Apple Silicon) with the GOG version, Unofficial Arcanum Patch 2.0.2 and the Ukrainian
 translation. A Windows build (32-bit, built by GitHub Actions) is attached to releases too; it gets
-little testing, so feedback is welcome.
+a shorter check, so feedback is welcome.
 
 ## Running it on Windows
 
 Download `arcanum-ce-windows-x86-*.zip` from [Releases](../../releases) and copy `arcanum-ce.exe`
 and the `HighRes` folder into the game folder, next to the original `Arcanum.exe`, then start
 `arcanum-ce.exe` (it is not signed: SmartScreen → "More info" → "Run anyway").
+
+When updating, `HighRes/config.ini` and `HighRes/gamepad.bmp` are replaced: keep your own `config.ini`,
+and copy the button chart of a translation back.
 
 ## Running it on a Mac
 
@@ -84,6 +105,10 @@ and the `HighRes` folder into the game folder, next to the original `Arcanum.exe
 | `Smooth` | `0` plain pixels, `1` xBR, `2` xBRZ (personal builds only, otherwise xBR), `3` ScaleFX on the GPU. **F9** cycles in game |
 | `SmoothUI` | `1` also smooth interface and text, `0` keep them as crisp pixels |
 | `AutoSave` | autosave every N real minutes into two rotating slots, `0` off (default `10`) |
+| `SaveSync` | full path of the shared saves folder, `0` off |
+| `Lighting` | `1` 2.5D lighting, `0` off (default) |
+| `Weather` | with the lighting on: `0` off, `1` changing, `2` rain, `3` fog |
+| `Backdrop` | `1` wood around the 800×600 screens (default), `0` black |
 | `WheelScroll` | map panning speed for two-finger swipes, `0` off, negative inverts |
 | `Renderer` | `0` OpenGL (default), `1` Metal |
 | `Gamepad` | `1` play with a gamepad as mouse and keyboard, `0` off |
