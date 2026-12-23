@@ -7,7 +7,7 @@ exactly: if something plays nicer another way (a gamepad, trackpad scrolling, au
 changed. The changes are made with the help of AI (Claude by Anthropic).
 
 Found a bug or want something changed? Open an issue
-([in the translation repo](https://github.com/lu4nik/arcanum-ua/issues), English is fine): I'm happy to
+([here](https://github.com/lu4nik/arcanum-ce/issues), English is fine): I'm happy to
 fix things and try ideas.
 Please don't report problems of this fork to the upstream project: it is not affiliated with it.
 

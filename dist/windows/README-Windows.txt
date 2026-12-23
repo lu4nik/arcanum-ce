@@ -5,7 +5,7 @@ A modified build of Arcanum: Community Edition
 the Sustainable Use License (licenses/arcanum-ce-LICENSE.md). Made with the
 help of AI (Claude by Anthropic). Source: https://github.com/lu4nik/arcanum-ce
 A fan project, not affiliated with the upstream project: please report
-problems at https://github.com/lu4nik/arcanum-ua/issues, not upstream.
+problems at https://github.com/lu4nik/arcanum-ce/issues, not upstream.
 
 The fork is played and tested on a Mac; this Windows build is compiled by
 GitHub Actions from the same source and gets a shorter check on Windows.
