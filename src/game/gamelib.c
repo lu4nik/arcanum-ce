@@ -1170,7 +1170,75 @@ bool gamelib_save(const char* name, const char* description)
 
 static void gamelib_sync_saves_log(const char* str)
 {
-    tig_debug_printf("Save sync: %s\n", str);
+    // Not `tig_debug_printf`: it is not made for more than one thread.
+    SDL_Log("Save sync: %s", str);
+}
+
+typedef struct GamelibSyncJob {
+    const char* save_dir;
+    const char* shared_dir;
+    SaveSyncResult result;
+    bool success;
+    SDL_AtomicInt finished;
+} GamelibSyncJob;
+
+static GamelibSyncWaitFunc* gamelib_sync_wait_func;
+
+void gamelib_sync_saves_set_wait_func(GamelibSyncWaitFunc* func)
+{
+    gamelib_sync_wait_func = func;
+}
+
+static int SDLCALL gamelib_sync_saves_thread(void* userdata)
+{
+    GamelibSyncJob* job = (GamelibSyncJob*)userdata;
+
+    job->success = save_sync_run(job->save_dir, job->shared_dir, NULL, &(job->result));
+    SDL_SetAtomicInt(&(job->finished), 1);
+
+    return 0;
+}
+
+// All slots, on another thread. A file the cloud drive has not downloaded yet
+// blocks its reader for seconds, and many in a row looked like a hang.
+static bool gamelib_sync_saves_wait(const char* save_dir, const char* shared_dir, SaveSyncResult* result)
+{
+    GamelibSyncJob job;
+    SDL_Thread* thread;
+    int done;
+    int total;
+
+    memset(&job, 0, sizeof(job));
+    job.save_dir = save_dir;
+    job.shared_dir = shared_dir;
+
+    save_sync_reset();
+
+    thread = gamelib_sync_wait_func != NULL
+        ? SDL_CreateThread(gamelib_sync_saves_thread, "save sync", &job)
+        : NULL;
+    if (thread == NULL) {
+        return save_sync_run(save_dir, shared_dir, NULL, result);
+    }
+
+    while (SDL_GetAtomicInt(&(job.finished)) == 0) {
+        save_sync_progress(&done, &total);
+        if (!gamelib_sync_wait_func(done, total, false)) {
+            save_sync_cancel();
+        }
+        SDL_Delay(5);
+    }
+
+    SDL_WaitThread(thread, NULL);
+    save_sync_progress(&done, &total);
+    gamelib_sync_wait_func(done, total, true);
+
+    if (done < total) {
+        tig_debug_printf("Save sync: stopped by the player, %d of %d slots checked\n", done, total);
+    }
+
+    *result = job.result;
+    return job.success;
 }
 
 // Local tweak: keep the saves in step with the folder set by `SaveSync` in
@@ -1205,7 +1273,9 @@ void gamelib_sync_saves(const char* name)
 
     save_sync_set_log_func(gamelib_sync_saves_log);
     if (!tig_file_native_directory("Save", save_dir, sizeof(save_dir))
-        || !save_sync_run(save_dir, shared_dir, name, &result)) {
+        || !(name != NULL
+                ? save_sync_run(save_dir, shared_dir, name, &result)
+                : gamelib_sync_saves_wait(save_dir, shared_dir, &result))) {
         tig_debug_printf("Save sync: cannot use %s\n", shared_dir);
         return;
     }

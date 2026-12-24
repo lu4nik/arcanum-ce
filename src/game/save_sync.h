@@ -21,7 +21,14 @@ typedef struct SaveSyncResult {
 // cannot be used; nothing is changed then.
 bool save_sync_run(const char* save_dir, const char* shared_dir, const char* only, SaveSyncResult* result);
 
-// Where to report what was done (may be NULL).
+// For a pass running on another thread: call `save_sync_reset` before starting
+// it, then ask how many slots of how many are done. `save_sync_cancel` ends the
+// pass after the slot it is working on.
+void save_sync_reset(void);
+void save_sync_progress(int* done, int* total);
+void save_sync_cancel(void);
+
+// Where to report what was done (may be NULL). Called on the thread of the pass.
 void save_sync_set_log_func(void (*func)(const char* str));
 
 #endif /* ARCANUM_GAME_SAVE_SYNC_H_ */

@@ -55,6 +55,7 @@
 #include "ui/iso.h"
 #include "ui/logbook_ui.h"
 #include "ui/mainmenu_ui.h"
+#include "ui/save_sync_ui.h"
 #include "ui/textedit_ui.h"
 #include "ui/wmap_rnd.h"
 #include "ui/wmap_ui.h"
@@ -417,6 +418,7 @@ int main(int argc, char** argv)
     }
 
     // Local tweak: bring in saves made on another computer.
+    gamelib_sync_saves_set_wait_func(save_sync_ui_wait);
     gamelib_sync_saves(NULL);
 
     if (!gameuilib_mod_load()) {

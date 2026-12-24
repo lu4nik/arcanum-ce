@@ -112,6 +112,11 @@ void gamelib_clear_screen(void);
 const char* gamelib_current_module_name_get(void);
 void gamelib_current_mode_name_set(const char* name);
 void gamelib_sync_saves(const char* name); // Local tweak
+
+// Local tweak: called over and over while all slots are being synced, and once
+// more with `finished` set. Returns false to stop after the current slot.
+typedef bool(GamelibSyncWaitFunc)(int done, int total, bool finished);
+void gamelib_sync_saves_set_wait_func(GamelibSyncWaitFunc* func);
 bool gamelib_save(const char* name, const char* description);
 bool gamelib_load(const char* name);
 bool gamelib_delete(const char* name);

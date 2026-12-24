@@ -99,6 +99,11 @@ typedef enum SaveSyncStatus {
 
 static void (*save_sync_log_func)(const char* str);
 
+// The pass may run on another thread than the one asking about it.
+static SDL_AtomicInt save_sync_done;
+static SDL_AtomicInt save_sync_total;
+static SDL_AtomicInt save_sync_cancelled;
+
 static void save_sync_log(const char* fmt, ...)
 {
     char str[2048];
@@ -118,6 +123,24 @@ static void save_sync_log(const char* fmt, ...)
 void save_sync_set_log_func(void (*func)(const char* str))
 {
     save_sync_log_func = func;
+}
+
+void save_sync_reset(void)
+{
+    SDL_SetAtomicInt(&save_sync_done, 0);
+    SDL_SetAtomicInt(&save_sync_total, 0);
+    SDL_SetAtomicInt(&save_sync_cancelled, 0);
+}
+
+void save_sync_progress(int* done, int* total)
+{
+    *done = SDL_GetAtomicInt(&save_sync_done);
+    *total = SDL_GetAtomicInt(&save_sync_total);
+}
+
+void save_sync_cancel(void)
+{
+    SDL_SetAtomicInt(&save_sync_cancelled, 1);
 }
 
 static bool save_sync_join(char* path, const char* dir, const char* name)
@@ -1129,6 +1152,7 @@ bool save_sync_run(const char* save_dir, const char* shared_dir, const char* onl
 {
     SaveSync sync;
     char (*keys)[SAVE_SYNC_KEY + 1];
+    const char* delay = SDL_getenv("ARCANUM_SAVE_SYNC_DELAY");
     int key_count = 0;
     int index;
 
@@ -1160,10 +1184,19 @@ bool save_sync_run(const char* save_dir, const char* shared_dir, const char* onl
             }
         }
 
-        for (index = 0; index < key_count; index++) {
+        SDL_SetAtomicInt(&save_sync_total, key_count);
+
+        // Stops only between slots: the rest is taken up by the next pass.
+        for (index = 0; index < key_count && SDL_GetAtomicInt(&save_sync_cancelled) == 0; index++) {
             if (only == NULL || SDL_strncasecmp(only, keys[index], SAVE_SYNC_KEY) == 0) {
                 save_sync_slot(&sync, keys[index]);
+
+                // Local test hook: every slot takes this many ms longer.
+                if (delay != NULL) {
+                    SDL_Delay((Uint32)SDL_atoi(delay));
+                }
             }
+            SDL_SetAtomicInt(&save_sync_done, index + 1);
         }
         SDL_free(keys);
     }
