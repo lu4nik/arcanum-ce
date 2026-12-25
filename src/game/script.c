@@ -1853,7 +1853,9 @@ int script_execute_action(ScriptAction* action, int line, ScriptState* state)
                 critter_fatigue_damage_set(new_obj, fatigue_damage);
             }
 
-            if (obj_type_is_item(obj_type)) {
+            // FIX: The original skips this for an item lying on the ground.
+            // Without an owner it was picked up and lost.
+            if (obj_type_is_item(obj_type) && parent_obj != OBJ_HANDLE_NULL) {
                 item_transfer(new_obj, parent_obj);
             }
         }
