@@ -5336,6 +5336,12 @@ int sub_51AA90(tig_art_id_t art_id)
                 tig_debug_printf("ART LOAD FAILURE!!! Trying to load badart.art\n");
                 return -1;
             }
+
+            // FIX: Keep the stand-in under the requested path. The original
+            // leaves "badart.art" there, so the next lookup misses again and
+            // adds one more copy every time the missing art is drawn, until
+            // memory runs out.
+            strcpy(tig_art_cache_entries[cache_entry_index].path, path);
         }
     }
 
@@ -5572,9 +5578,16 @@ bool tig_art_cache_entry_load(tig_art_id_t art_id, const char* path, int cache_e
     int offset;
 
     if (tig_art_cache_entries_length == tig_art_cache_entries_capacity - 1) {
+        // FIX: Keep the cache intact when there is no memory to grow it.
+        TigArtCacheEntry* entries = (TigArtCacheEntry*)REALLOC(tig_art_cache_entries,
+            sizeof(TigArtCacheEntry) * (tig_art_cache_entries_capacity + 32));
+        if (entries == NULL) {
+            tig_debug_printf("Art cache: no memory for %d entries\n", tig_art_cache_entries_capacity + 32);
+            return false;
+        }
+
+        tig_art_cache_entries = entries;
         tig_art_cache_entries_capacity += 32;
-        tig_art_cache_entries = (TigArtCacheEntry*)REALLOC(tig_art_cache_entries,
-            sizeof(TigArtCacheEntry) * tig_art_cache_entries_capacity);
     }
 
     memmove(&(tig_art_cache_entries[cache_entry_index + 1]),
