@@ -14,7 +14,7 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
     vec4 u_lcol[64];  // rgb, a = flicker + 1 (visible flame) + 2 (in a building)
     vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096), w = candles
     vec4 u_candle[64]; // xy = wick (G-buffer), z = foot of the stand, w = seed
-    vec4 u_air;       // x = smog, y = chimneys
+    vec4 u_air;       // x = smog, y = chimneys, z = blue to red of the hour's tint
     vec4 u_stack[16]; // xy = mouth, z = seed, w = strength
 };
 #define u_origin u_iparams.x
@@ -270,9 +270,19 @@ bool water_look(vec3 c) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     return c.g >= c.r * 0.95 && l < 0.42;
 }
-// The same on a facade, where the rest (hull, pier) can be grey: blue only.
+// The same on a facade or a pier, where the rest (hull, planks) is grey and
+// mossy: only what is truly blue, apart from the tint of the hour.
 bool painted_water(vec3 c) {
-    return c.b > c.r * 1.4 && c.g > c.r * 1.15;
+    return c.b > c.r * u_air.z * 1.25 + 0.012; // not the black of a hull
+}
+// Averaged around p: painted water has dark specks, planks have cool ones.
+vec3 around(ivec2 p) {
+    ivec2 m = textureSize(u_color, 0) - 1;
+    vec3 sum = texelFetch(u_color, p, 0).rgb;
+    const ivec2 O[8] = ivec2[8](ivec2(2, 0), ivec2(-2, 0), ivec2(1, 2), ivec2(-1, -2),
+        ivec2(-1, 2), ivec2(1, -2), ivec2(1, 0), ivec2(-1, 0));
+    for (int i = 0; i < 8; i++) sum += texelFetch(u_color, clamp(p + O[i], ivec2(0), m), 0).rgb;
+    return sum / 9.0;
 }
 bool water_code(uint c) {
     return c != NONE && cls_of(c) == 0u && ((c >> 20) & 1u) == 0u && ((c >> 21) & 3u) != 0u;
@@ -291,10 +301,9 @@ bool land_at(ivec2 q) {
     ivec2 m = textureSize(u_color, 0) - 1;
     vec3 col = texelFetch(u_color, sp, 0).rgb;
     if (((texelFetch(u_gbuf, q, 0).r >> 25) & 1u) == 0u) return !water_look(col);
-    // Averaged: painted water has dark specks, which are not land.
     col += texelFetch(u_color, min(sp + ivec2(2, 0), m), 0).rgb + texelFetch(u_color, max(sp - ivec2(2, 0), ivec2(0)), 0).rgb
         + texelFetch(u_color, min(sp + ivec2(1, 2), m), 0).rgb + texelFetch(u_color, max(sp - ivec2(1, 2), ivec2(0)), 0).rgb;
-    return col.b < col.r * 1.2;
+    return !painted_water(col);
 }
 vec3 water_fetch(vec2 sp) {
     sp = clamp(sp, vec2(0.0), vec2(textureSize(u_color, 0) - 2));
@@ -323,7 +332,8 @@ vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
     bool whole = ((code >> 21) & 1u) != 0u;
     if (cs == code || (whole && water_code(cs) && ((cs >> 21) & 1u) != 0u)) {
         vec3 moved = water_fetch(vec2(p) + d);
-        if (whole || water_look(moved)) src = moved;
+        bool painted = ((texelFetch(u_gbuf, q, 0).r >> 25) & 1u) != 0u;
+        if (whole || (painted ? painted_water(moved) : water_look(moved))) src = moved;
     }
     float l = dot(src, vec3(0.299, 0.587, 0.114));
     // Slope towards the light (from the upper left) brightens, away darkens.
@@ -592,7 +602,7 @@ void main() {
         float l = dot(src, vec3(0.299, 0.587, 0.114));
         bool calm = abs(gx) + abs(gy) < 0.035;
         water = (wb & 1u) != 0u || ((wb & 2u) != 0u && calm && src.g >= src.r * 0.95 && l < 0.42);
-        if (((texelFetch(u_gbuf, q, 0).r >> 25) & 1u) != 0u) water = painted_water(src);
+        if (((texelFetch(u_gbuf, q, 0).r >> 25) & 1u) != 0u) water = painted_water(around(p));
     }
     if (water && (u_skip & 64) == 0) {
         src = water_surface(p, q, code, src);

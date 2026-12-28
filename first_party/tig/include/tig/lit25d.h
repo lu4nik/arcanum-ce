@@ -44,7 +44,8 @@ extern "C" {
 #define TIG_LIT25D_NATURAL (1u << 23)
 // Floor codes: ground without straight edges; HD bends and blends its tiles.
 #define TIG_LIT25D_SOFT (1u << 24)
-// Floor codes: a facade (ship, bridge pier) with water painted around it.
+// Floor codes: a facade (ship, bridge pier) or the edge of a pier with water
+// painted around it.
 #define TIG_LIT25D_PAINTED (1u << 25)
 
 typedef struct TigLit25dLight {
@@ -86,6 +87,7 @@ typedef struct TigLit25dFrame {
     int height;
     int origin_y; // decode: anchor = (stored + origin_y) as int16
     float ambient; // 0..1, brightness of the ambient tint already in the frame
+    float tint; // blue to red of that tint, 1 = neutral
     float sun; // 0..1 strength of sun shadows
     float sun_dir[3]; // towards the sun, world space (x right, y towards camera, z up)
     float sun_reach; // how far shadows are traced, world units

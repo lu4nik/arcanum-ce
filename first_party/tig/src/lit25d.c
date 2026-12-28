@@ -716,6 +716,7 @@ static void lit_fill_uniforms(void)
     }
     u->air[0] = lit_frame.smog;
     u->air[1] = (float)lit_frame.num_stacks;
+    u->air[2] = lit_frame.tint;
     for (int i = 0; i < lit_frame.num_stacks; i++) {
         const TigLit25dStack* s = &lit_frame.stacks[i];
         u->stack[i * 4 + 0] = s->x;

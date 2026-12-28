@@ -463,6 +463,7 @@ static bool lit25d_provide(TigLit25dFrame* frame)
     frame->tile_y = lit25d_tile_y + LIT25D_MARGIN;
 
     frame->ambient = lit25d_brightness(light_get_outdoor_color());
+    frame->tint = (float)(tig_color_get_blue(light_get_outdoor_color()) + 1) / (float)(tig_color_get_red(light_get_outdoor_color()) + 1);
     // Sun shadows fade in from dusk to full day.
     frame->sun = (frame->ambient - 0.45f) / 0.4f;
     if (frame->sun < 0.0f) frame->sun = 0.0f;

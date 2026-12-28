@@ -1983,8 +1983,8 @@ static bool a_name_facade_has_water(tig_art_id_t aid)
 
 // Local experiment (lit25d): which of a tile's two terrains are water
 // (bits 0, 1), bit 2 if its first terrain is natural ground (grass, dirt),
-// bit 3 if both are: no straight edges, bit 4 for a facade with some
-// water painted on it. Edge
+// bit 3 if both are: no straight edges, bit 4 for a facade or a
+// pier with some water painted on it. Edge
 // tiles blend two terrains; the flags of each come from its own name list.
 int a_name_tile_water_parts(tig_art_id_t aid)
 {
@@ -2030,6 +2030,14 @@ int a_name_tile_water_parts(tig_art_id_t aid)
     }
     if (soft) {
         parts |= 8;
+    }
+    // Mossy planks of a pier look much like water by the common test.
+    for (int k = 0; k < 2; k++) {
+        if (type && !flips[k] && (parts & 3) != 0
+            && nums[k] < num_outdoor_non_flippable_names
+            && SDL_strncasecmp(outdoor_non_flippable_tile_names[nums[k]], "dks", 3) == 0) {
+            parts |= 16;
+        }
     }
 
     return parts;
