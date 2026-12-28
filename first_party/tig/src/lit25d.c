@@ -890,6 +890,8 @@ static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id,
     const __m128i one = _mm_set1_epi32(1);
     const __m128i low4 = _mm_set1_epi32(15);
     const __m128i roof = _mm_set1_epi32(TIG_LIT25D_CLASS_ROOF);
+    const __m128i wall = _mm_set1_epi32(TIG_LIT25D_CLASS_WALL);
+    const __m128i wall_bit = _mm_set1_epi32(1 << 16);
     const __m128i roof_order = _mm_set1_epi32(60000);
     const __m128i origin = _mm_set1_epi16((short)(uint16_t)(uint32_t)origin_y);
     const __m128i anchor_min = _mm_set1_epi16(-16000);
@@ -910,6 +912,7 @@ static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id,
         __m128i anchor = _mm_add_epi16(p, origin);
         anchor = _mm_min_epi16(_mm_max_epi16(anchor, anchor_min), anchor_max);
         __m128i order = _mm_and_si128(_mm_add_epi16(anchor, anchor_add), low16);
+        order = _mm_or_si128(order, _mm_and_si128(_mm_cmpeq_epi32(cls, wall), wall_bit));
 
         __m128i floor_order = _mm_or_si128(one,
             _mm_or_si128(_mm_and_si128(_mm_srli_epi32(p, 5), water),
@@ -940,7 +943,7 @@ static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id,
             order = 60000;
         } else if (cls != 15) {
             int anchor = (int16_t)(uint16_t)((g[x] & 0xFFFFu) + (uint32_t)origin_y);
-            order = (uint32_t)(SDL_clamp(anchor, -16000, 16000) + 16002);
+            order = (uint32_t)(SDL_clamp(anchor, -16000, 16000) + 16002) | (cls == TIG_LIT25D_CLASS_WALL ? 1u << 16 : 0);
         }
         uint32_t code = order != 0 ? id[x] : 0;
         // Inside a room with its roof lifted.
@@ -973,11 +976,13 @@ static void lit_snapshot(int slot, int w, int h)
     static int no_dust = -1;
     static int no_glow = -1;
     static int no_air = -1;
+    static int no_relief = -1;
     if (no_dust < 0) {
         const char* e = SDL_getenv("ARCANUM_LIT25D_SKIP");
         no_dust = e != NULL && (SDL_atoi(e) & 16384) != 0;
         no_glow = e != NULL && (SDL_atoi(e) & 32768) != 0;
         no_air = e != NULL && (SDL_atoi(e) & 65536) != 0;
+        no_relief = e != NULL && (SDL_atoi(e) & 262144) != 0;
     }
     for (int i = 0; i < lit_frame.num_lights && lamps < TIG_HD_MAX_LAMPS && !no_dust; i++) {
         const TigLit25dLight* l = &lit_frame.lights[i];
@@ -1026,6 +1031,18 @@ static void lit_snapshot(int slot, int w, int h)
     lit_snap_world[slot][TIG_HD_FLAMES_AT + 2] = lit_frame.night;
     // Mist; the factory quarter always has a little.
     lit_snap_world[slot][TIG_HD_FLAMES_AT + 3] = lit_snap_world[slot][TIG_HD_FLAMES_AT + 1] * SDL_max(lit_frame.mist, 0.3f * lit_frame.smog);
+
+    // What lights the walls, for the relief of their stones
+    // (ARCANUM_LIT25D_SKIP bit 262144 off).
+    float* relief = &lit_snap_world[slot][TIG_HD_RELIEF_AT];
+    memset(relief, 0, sizeof(float) * TIG_HD_MAX_RELIEF * 4);
+    for (int i = 0; i < lit_frame.num_lights && i < TIG_HD_MAX_RELIEF && !no_relief; i++) {
+        const TigLit25dLight* l = &lit_frame.lights[i];
+        relief[i * 4 + 0] = l->x + (float)lit_frame.x;
+        relief[i * 4 + 1] = l->y - l->z + (float)lit_frame.y;
+        relief[i * 4 + 2] = l->y; // compared with the depth order, which counts the same way
+        relief[i * 4 + 3] = SDL_floorf(l->radius) + SDL_clamp((l->r + l->g + l->b) / 6.0f, 0.01f, 0.98f);
+    }
 
     // Nobody looks at it while the HD picture is off.
     lit_snap_ready[slot] = false;

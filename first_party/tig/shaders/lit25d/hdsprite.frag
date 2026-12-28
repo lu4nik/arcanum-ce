@@ -19,6 +19,8 @@ layout(std140, set = 3, binding = 0) uniform HdUniforms {
     vec4 u_veil;   // colour of fog and smoke, mean 1; w = lamps
     vec4 u_lamp[16]; // xy = flame (frame), z = strength: the lamps inside the house in view
     vec4 u_air; // z = night, w = mist
+    vec4 u_flame[32]; // hdsprite-glow.frag
+    vec4 u_wall[16]; // what lights the walls: x, y, y of its foot, radius + strength / 2; w = 0 ends
 };
 layout(location = 0) out vec4 frag;
 
@@ -208,6 +210,65 @@ vec4 hd_water(vec2 at, vec4 still) {
     return n > 0.01 ? sum / n : still;
 }
 
+// How high the stone stands out at an HD pixel: the picture's own brightness
+// (joints are dark). -1 outside the sprite `id` that shows at p: the pieces
+// of a wall do not quite meet, and their edges would stand out as lines.
+float height_at(ivec2 t3, ivec2 p, uint id) {
+    if (t3.x < 0 || t3.y < 0) return -1.0;
+    ivec2 t = t3 / 3;
+    if (t != p && id_at(t).x != shift_id(id, t - p)) return -1.0;
+    vec4 c = hd(shift_id(id, t - p), t3 - t * 3);
+    return c.a > 0.9 ? sqrt(dot(c.rgb, vec3(0.299, 0.587, 0.114))) : -1.0;
+}
+// The stones of a wall in the light of lamps: the side that faces a lamp is
+// brighter, the other one darker. The light pass sees a wall as one flat
+// board, and its light is spread over several pixels. Factor of the light.
+float wall_relief(ivec2 p3, uint id, float foot) {
+    ivec2 p = p3 / 3;
+    vec2 at = (vec2(p3) + 0.5) / 3.0;
+    vec2 pull = vec2(0.0);
+    float all = 0.45; // what comes from everywhere
+    for (int i = 0; i < 16; i++) {
+        vec4 l = u_wall[i];
+        if (l.w == 0.0) break;
+        vec2 d = l.xy - at;
+        float r = floor(l.w);
+        float dist = length(vec2(d.x, d.y));
+        if (dist >= r) continue;
+        float a = 1.0 - dist / r;
+        a *= a * fract(l.w) * 2.0 * smoothstep(-14.0, 0.0, l.z - foot);
+        all += a;
+        // Straight ahead of the lamp the light falls flat on the wall.
+        pull += a * d / sqrt(dot(d, d) + 24.0 * 24.0);
+    }
+    pull /= all;
+    float mid = height_at(p3, p, id);
+    if (mid < 0.0) return 1.0;
+    // The slope, over a joint's width and over a stone's rounding.
+    vec2 g = vec2(0.0);
+    float around = 0.0;
+    float n = 0.0;
+    for (int k = 0; k < 6; k++) {
+        float a = float(k) * 1.0471976 + (k < 3 ? 0.0 : 0.5235988);
+        vec2 o = vec2(cos(a), sin(a));
+        ivec2 e = ivec2(floor(o * (k < 3 ? 2.5 : 7.0) + 0.5));
+        float h = height_at(p3 + e, p, id);
+        float l = height_at(p3 - e, p, id);
+        if (h < 0.0 || l < 0.0) continue;
+        g += o * (h - l) * (k < 3 ? 0.4 : 0.5);
+        around += h + l;
+        n += 2.0;
+    }
+    around = n > 0.0 ? around / n : mid;
+    // Dark stone has as much relief as pale stone.
+    float even = 1.0 / (around + 0.12);
+    // Uphill towards the lamp is a side that looks away from it.
+    float s = -dot(g, pull) * even * 10.0;
+    // Less light gets into a joint, lamp or no lamp.
+    float deep = clamp((around - mid) * even * 1.2, 0.0, 0.25);
+    return (1.0 + 0.7 * s / (1.0 + abs(s))) * (1.0 - deep);
+}
+
 void main() {
     ivec2 p3 = ivec2(gl_FragCoord.xy);
     ivec2 p = p3 / 3;
@@ -266,6 +327,7 @@ void main() {
             vec2 d = water_shift((vec2(p3) + 0.5) / 3.0 - 0.5 + u_world.xy) * moved;
             own = mix(own, hd_water(vec2(p3) + d * 3.0, own), smoothstep(0.0, 0.15, moved));
         }
+        if (c.y > 1u && (texelFetch(u_id, p, 0).g & 0x10000u) != 0u) sum.rgb *= wall_relief(p3, c.x, float(c.y) - 16002.0);
         own = vec4(mix(up, clamp(own.rgb * sum.rgb + veil * u_veil.rgb, 0.0, 1.0), sum.w), own.a);
     }
 

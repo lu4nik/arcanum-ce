@@ -22,11 +22,14 @@ extern "C" {
 #define TIG_HD_SOFT 0x40000000u
 #define TIG_HD_MAX_SIDE 1022
 // `world` of tig_hd_set_frame: 8 numbers; x, y, strength, 0 of each lamp; the
-// number of flames that glow, how much floats in the air, night, mist; x, y, strength, reach of each flame.
+// number of flames that glow, how much floats in the air, night, mist; x, y, strength, reach of each flame;
+// x, y of the light, y of its foot, radius (whole part) and strength / 2 of what lights the walls.
 #define TIG_HD_MAX_LAMPS 16
 #define TIG_HD_MAX_FLAMES 32
 #define TIG_HD_FLAMES_AT (8 + TIG_HD_MAX_LAMPS * 4)
-#define TIG_HD_FRAME_FLOATS (TIG_HD_FLAMES_AT + 4 + TIG_HD_MAX_FLAMES * 4)
+#define TIG_HD_RELIEF_AT (TIG_HD_FLAMES_AT + 4 + TIG_HD_MAX_FLAMES * 4)
+#define TIG_HD_MAX_RELIEF 16
+#define TIG_HD_FRAME_FLOATS (TIG_HD_RELIEF_AT + TIG_HD_MAX_RELIEF * 4)
 
 // Stores a sprite: its original pixels (w x h, RGBA) and the HD ones (3w x 3h,
 // RGBA). Returns the code of its top-left texel (+1 = next column, +1024 =
@@ -49,7 +52,7 @@ bool tig_hd_toggle(void);
 
 // The frame about to be shown: (texel code, depth order) pairs, w x h, kept
 // until the next call. NULL when there is none. Order 0 = leave alone, 1 = floor
-// (then bits 16-18 tell water, a shore, soft ground). `world` = what to add
+// (then bits 16-19 tell water, a shore, soft ground, painted water), else bit 16 = wall. `world` = what to add
 // to a pixel to get its place in the world, and the time; then 4 more: the colour
 // of the veil (fog, smoke) whose brightness is 1 - alpha of the lit frame, and
 // how many lamps follow. Bit 31 of the order tells a room with its roof lifted.
