@@ -14,7 +14,7 @@ typedef struct HighResConfig {
     int scroll_dist;
     bool logos;
     bool intro;
-    int smooth; // Local tweak: upscale filter 0 off, 1 xBR, 2 xBRZ, 3 ScaleFX (GPU), -1 = best available
+    int smooth; // Local tweak: upscale filter 0 off, 3 ScaleFX (GPU), -1 = automatic
     bool smooth_ui; // Local tweak: also smooth UI windows and text
     int renderer; // Local tweak: 0 OpenGL (default), 1 Metal
     int wheel_scroll; // Local tweak: map pan per wheel unit in pixels, 0 = off, <0 = inverted

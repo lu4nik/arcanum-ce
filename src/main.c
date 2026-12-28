@@ -166,6 +166,19 @@ int main(int argc, char** argv)
     highres_config_load();
     highres_config = highres_config_get();
 
+    // HD graphics (Smooth). -1, the default: on on macOS and with the HD
+    // textures, off elsewhere (still opt-in there). With the textures the GPU
+    // renderer is used even when off, so that switching it on needs no restart.
+    bool hd_pack = SDL_GetPathInfo("lit25d_hd/sprites.dat", NULL);
+    int smooth = highres_config->smooth;
+    if (smooth < 0) {
+#if SDL_PLATFORM_MACOS
+        smooth = 3;
+#else
+        smooth = hd_pack ? 3 : 0;
+#endif
+    }
+
     // Local tweak: gamepad as a virtual mouse and keyboard (tig/gamepad.c).
     tig_gamepad_set_enabled(highres_config->gamepad);
     tig_gamepad_set_cursor_speed(highres_config->gamepad_cursor_speed);
@@ -180,7 +193,7 @@ int main(int argc, char** argv)
     // Local tweak: with ScaleFX chosen, present through SDL's GPU renderer
     // (Direct3D 12, or Vulkan) so the filter draws straight to the screen
     // instead of reading 3x frames back; Direct3D 11 if that cannot start.
-    if (highres_config->smooth == 3) {
+    if (smooth == 3 || hd_pack) {
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "gpu,direct3d11");
     }
 #endif
@@ -196,7 +209,7 @@ int main(int argc, char** argv)
     // (Metal) so the filter draws straight to the screen: 0.9 ms per frame on
     // an M4 Max against 7 ms through OpenGL + readback. An explicit
     // SDL_RENDER_DRIVER (offscreen test runs) still wins.
-    if (highres_config->smooth == 3 && SDL_getenv("SDL_RENDER_DRIVER") == NULL) {
+    if ((smooth == 3 || hd_pack) && SDL_getenv("SDL_RENDER_DRIVER") == NULL) {
         SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "gpu,opengl", SDL_HINT_OVERRIDE);
     }
 #endif
@@ -326,20 +339,9 @@ int main(int argc, char** argv)
         return EXIT_SUCCESS; // FIXME: Should be `EXIT_FAILURE`.
     }
 
-    // Local tweak: optional xBR upscale filter (toggle in game with F9).
-    // Smooth=-1 (the default): the best filter this build has on macOS, where
-    // Apple Silicon keeps up with the CPU filters. Elsewhere it is off: the
-    // CPU 3x filter drops a PC below 10 fps, and ScaleFX through Direct3D 12
-    // (Options > Video) is still opt-in.
-    if (highres_config->smooth >= 0) {
-        tig_video_set_smooth(highres_config->smooth);
-    } else {
-#if defined(__APPLE__)
-        tig_video_set_smooth(tig_video_has_xbrz() ? 2 : 1);
-#else
-        tig_video_set_smooth(0);
-#endif
-    }
+    // Local tweak: HD graphics = ScaleFX and the HD textures (F9 or
+    // Options > Video).
+    tig_video_set_smooth(smooth);
     tig_video_set_smooth_ui(highres_config->smooth_ui);
 
     screenshotter.key = SDL_SCANCODE_F12;
@@ -466,17 +468,10 @@ int main(int argc, char** argv)
 }
 
 // 0x401560
-// Local tweak: F9 steps through the upscale filters this build has.
+// Local tweak: F9 switches HD graphics.
 static void main_cycle_smooth(void)
 {
-    int mode = tig_video_get_smooth();
-
-    do {
-        mode = (mode + 1) % 4;
-    } while ((mode == 2 && !tig_video_has_xbrz())
-        || (mode == 3 && !tig_scalefx_available()));
-
-    tig_video_set_smooth(mode);
+    tig_video_set_smooth(tig_video_get_smooth() == 0 && tig_scalefx_available() ? 3 : 0);
 }
 
 void main_loop(void)

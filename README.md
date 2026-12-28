@@ -49,14 +49,14 @@ The optional 2.5D lighting and weather, off and on (Shift+F9 in game):
 - **Translated games:** NPC prototypes rebuilt from a translated `rules/npc.txt` keep their gender,
   race, stats and spells; generic NPCs placed from an opposite-sex template get a description of
   their own gender.
-- **Automatic resolution** and in-game Options › Video › Scale and Smoothing; wood instead of black
+- **Automatic resolution** and in-game Options › Video › Scale and HD Graphics; wood instead of black
   around the menu screens.
 - **Honest hit chance:** the figure shown when aiming counts the target's Dodge.
 - **The map cache rebuilds itself** when a patch such as UAP is installed or updated.
 - **Movies play on macOS.** Bink videos (logos, intro, story cutscenes, endings) are decoded with a
   minimal static FFmpeg (only the Bink demuxer and decoders), with sound.
 - **Sharp, filtered scaling.** The low-res frame is scaled to the screen without blur; optional
-  edge-smoothing filters: xBR (CPU) and ScaleFX (GPU). See `Smooth` below.
+  edge smoothing with ScaleFX on the GPU. See `Smooth` below.
 - **Comfortable fullscreen.** Exclusive fullscreen: the menu bar no longer slides in at the top edge
   and steals the mouse while edge-scrolling; the cursor stays inside the game.
 - **Two-finger trackpad panning** of the map (the wheel still scrolls lists over interface windows).
@@ -102,7 +102,7 @@ and copy the button chart of a translation back.
 | key | meaning |
 |---|---|
 | `Width`, `Height` | internal resolution, scaled to fill the screen; `0` = automatic (e.g. `1152`×`720` is exactly 3× on a 16" MacBook Pro) |
-| `Smooth` | `0` plain pixels, `1` xBR, `2` xBRZ (personal builds only, otherwise xBR), `3` ScaleFX on the GPU. **F9** cycles in game |
+| `Smooth` | HD graphics, ScaleFX and the HD textures if installed: `-1` automatic (on on macOS and with the HD textures), `0` off, `3` on. **F9** switches in game |
 | `SmoothUI` | `1` also smooth interface and text, `0` keep them as crisp pixels |
 | `AutoSave` | autosave every N real minutes into two rotating slots, `0` off (default `10`) |
 | `SaveSync` | full path of the shared saves folder, `0` off |
@@ -123,17 +123,12 @@ $ cmake --preset macos -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
 $ cmake --build --preset macos-release
 ```
 
-`-DARCANUM_XBRZ=ON` adds the xBRZ filter. xBRZ is GPL-3, which is incompatible with redistributing it
-inside this project, so it is off by default and the released app does not contain it; enable it only
-for your own build.
-
 ## Third-party components
 
 - [FFmpeg](https://ffmpeg.org) 7.1 (LGPL-2.1), statically linked, configured with only the Bink
   demuxer and decoders; `scripts/build_ffmpeg_bink.sh` rebuilds it so the app can be relinked.
 - [ScaleFX](https://github.com/libretro/glsl-shaders/tree/master/scalefx) shaders by Sp00kyFox (MIT),
   in `first_party/tig/shaders/scalefx`.
-- [xBRZ](https://sourceforge.net/projects/xbrz/) by Zenju (GPL-3), optional, not in released builds.
 
 ---
 

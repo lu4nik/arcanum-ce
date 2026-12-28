@@ -168,7 +168,8 @@ void highres_config_parse_line(char* line)
     } else if (SDL_strcasecmp(key_start, "Intro") == 0) {
         highres_config.intro = value != 0;
     } else if (SDL_strcasecmp(key_start, "Smooth") == 0) {
-        highres_config.smooth = value >= -1 && value <= 3 ? value : -1;
+        // 1 and 2 were the xBR filters, gone now.
+        highres_config.smooth = value == 1 || value == 2 ? 3 : (value >= -1 && value <= 3 ? value : -1);
     } else if (SDL_strcasecmp(key_start, "WheelScroll") == 0) {
         highres_config.wheel_scroll = value;
     } else if (SDL_strcasecmp(key_start, "Renderer") == 0) {

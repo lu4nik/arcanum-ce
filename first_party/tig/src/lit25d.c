@@ -12,6 +12,7 @@
 
 #include "tig/lit25d.h"
 #include "tig/hd_sprites.h"
+#include "tig/video.h"
 
 #include <SDL3/SDL.h>
 #include <stdlib.h>
@@ -1026,7 +1027,7 @@ static void lit_snapshot(int slot, int w, int h)
 
     // Nobody looks at it while the HD picture is off.
     lit_snap_ready[slot] = false;
-    if (lit_frame.hdid == NULL || !tig_hd_wanted()) {
+    if (lit_frame.hdid == NULL || !tig_hd_wanted() || tig_video_get_smooth() != 3) {
         return;
     }
 

@@ -113,10 +113,9 @@ void tig_video_display_fps(void);
 int tig_video_blit(TigVideoBuffer* src_video_buffer, TigRect* src_rect, TigRect* dst_rect);
 int tig_video_fill(const TigRect* rect, tig_color_t color);
 int tig_video_flip(void);
-// Local tweak: upscale filter mode: 0 = none, 1 = xBR, 2 = xBRZ, 3 = ScaleFX (GPU).
+// Local tweak: upscale filter mode: 0 = none, 3 = ScaleFX (GPU).
 void tig_video_set_smooth(int mode);
 int tig_video_get_smooth(void);
-bool tig_video_has_xbrz(void);
 
 // Local tweak: show/hide the gamepad button chart (HighRes/gamepad.bmp)
 // on top of the game.

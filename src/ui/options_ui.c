@@ -139,10 +139,10 @@ static OptionsUiControlInfo options_ui_tab_controls_meta[OPTIONS_UI_TAB_COUNT][M
         // Local addition: "UAP Rules" (options_ui.mes 206), see UAP_RULES_KEY.
         { true, CYCLIC_UI_CONTROL_MESSAGE_FILE, 0, "UAP Rules", "mes\\OptionsOffOn.mes", options_ui_uap_rules_get, options_ui_uap_rules_set },
         // Local addition: "Scale" (options_ui.mes 207, applies after a restart)
-        // and "Smoothing" (208, immediate); text arrays built in
+        // and "HD Graphics" (208, immediate); text array built in
         // options_ui_start.
         { true, CYCLIC_UI_CONTROL_TEXT_ARRAY, 0, "Scale", "", options_ui_scale_get, options_ui_scale_set },
-        { true, CYCLIC_UI_CONTROL_TEXT_ARRAY, 0, "Smoothing", "", options_ui_smooth_get, options_ui_smooth_set },
+        { true, CYCLIC_UI_CONTROL_MESSAGE_FILE, 0, "HD Graphics", "mes\\OptionsOffOn.mes", options_ui_smooth_get, options_ui_smooth_set },
         // Local experiment: "2.5D Lighting" (options_ui.mes 209), same as
         // Shift+F9, off by default.
         { true, CYCLIC_UI_CONTROL_MESSAGE_FILE, 0, "2.5D Lighting", "mes\\OptionsOffOn.mes", options_ui_lighting_get, options_ui_lighting_set },
@@ -211,16 +211,12 @@ static bool options_ui_video_patched;
 static void options_ui_blit_base(int x, int src_y, int dst_y, int width, int height);
 static void options_ui_video_patch(bool restore);
 
-// Local addition: "Scale" / "Smoothing" choices (see options_ui_video_arrays_build).
+// Local addition: "Scale" choices (see options_ui_video_arrays_build).
 #define OPTIONS_UI_MAX_SCALES 8
 static char options_ui_scale_text[OPTIONS_UI_MAX_SCALES][48];
 static char* options_ui_scale_labels[OPTIONS_UI_MAX_SCALES];
 static int options_ui_scale_percent[OPTIONS_UI_MAX_SCALES]; // -1 = manual Width/Height
 static int options_ui_scale_count;
-static char options_ui_smooth_text[4][32];
-static char* options_ui_smooth_labels[4];
-static int options_ui_smooth_mode[4];
-static int options_ui_smooth_count;
 
 /**
  * Opens the options UI at a specified tab.
@@ -281,15 +277,11 @@ void options_ui_start(OptionsUiTab tab, tig_window_handle_t window_handle, bool 
             options_ui_modlist_initialized = true;
         }
 
-        // Local addition: scale and smoothing choices.
+        // Local addition: scale choices.
         if (tab == OPTIONS_UI_TAB_VIDEO && meta->getter == options_ui_scale_get) {
             options_ui_video_arrays_build();
             control_info.text_array = (const char* const*)options_ui_scale_labels;
             control_info.text_array_size = options_ui_scale_count;
-        } else if (tab == OPTIONS_UI_TAB_VIDEO && meta->getter == options_ui_smooth_get) {
-            options_ui_video_arrays_build();
-            control_info.text_array = (const char* const*)options_ui_smooth_labels;
-            control_info.text_array_size = options_ui_smooth_count;
         }
 
         // Set up control.
@@ -867,24 +859,6 @@ static void options_ui_video_arrays_build(void)
     for (index = 0; index < options_ui_scale_count; index++) {
         options_ui_scale_labels[index] = options_ui_scale_text[index];
     }
-
-    options_ui_smooth_count = 0;
-    snprintf(options_ui_smooth_text[options_ui_smooth_count], sizeof(options_ui_smooth_text[0]), "%s", options_ui_local_label(291, "Off"));
-    options_ui_smooth_mode[options_ui_smooth_count++] = 0;
-    snprintf(options_ui_smooth_text[options_ui_smooth_count], sizeof(options_ui_smooth_text[0]), "xBR");
-    options_ui_smooth_mode[options_ui_smooth_count++] = 1;
-    if (tig_video_has_xbrz()) {
-        snprintf(options_ui_smooth_text[options_ui_smooth_count], sizeof(options_ui_smooth_text[0]), "xBRZ");
-        options_ui_smooth_mode[options_ui_smooth_count++] = 2;
-    }
-    if (tig_scalefx_available()) {
-        snprintf(options_ui_smooth_text[options_ui_smooth_count], sizeof(options_ui_smooth_text[0]), "ScaleFX");
-        options_ui_smooth_mode[options_ui_smooth_count++] = 3;
-    }
-
-    for (index = 0; index < options_ui_smooth_count; index++) {
-        options_ui_smooth_labels[index] = options_ui_smooth_text[index];
-    }
 }
 
 void options_ui_scale_get(int* value_ptr, bool* enabled_ptr)
@@ -921,26 +895,16 @@ void options_ui_scale_set(int value)
 
 void options_ui_smooth_get(int* value_ptr, bool* enabled_ptr)
 {
-    int mode = tig_video_get_smooth();
-    int index;
-
-    *value_ptr = 0;
-    *enabled_ptr = true;
-    for (index = 0; index < options_ui_smooth_count; index++) {
-        if (options_ui_smooth_mode[index] == mode) {
-            *value_ptr = index;
-        }
-    }
+    *value_ptr = tig_video_get_smooth() != 0 ? 1 : 0;
+    *enabled_ptr = tig_scalefx_available();
 }
 
 void options_ui_smooth_set(int value)
 {
-    if (value < 0 || value >= options_ui_smooth_count) {
-        return;
-    }
+    int mode = value != 0 ? 3 : 0;
 
-    tig_video_set_smooth(options_ui_smooth_mode[value]);
-    highres_config_save_int("Smooth", options_ui_smooth_mode[value]);
+    tig_video_set_smooth(mode);
+    highres_config_save_int("Smooth", mode);
 }
 
 void options_ui_lighting_get(int* value_ptr, bool* enabled_ptr)

@@ -14,7 +14,6 @@
 #include "tig/scalefx_gl.h"
 #include "tig/lit25d.h"
 #include "tig/hd_sprites.h"
-#include "tig/xbr.h"
 #include "tig/message.h"
 #include "tig/mouse.h"
 #include "tig/timer.h"
@@ -243,7 +242,7 @@ int tig_video_fill(const TigRect* rect, tig_color_t color)
 }
 
 // 0x51F8F0
-// Local tweak: optional xBR 3x upscale of the final frame.
+// Local tweak: optional 3x upscale of the final frame.
 static int tig_video_smooth;
 static int tig_video_smooth_label_frames;
 
@@ -360,15 +359,6 @@ void tig_video_set_smooth(int mode)
 int tig_video_get_smooth(void)
 {
     return tig_video_smooth;
-}
-
-bool tig_video_has_xbrz(void)
-{
-#ifdef TIG_HAVE_XBRZ
-    return true;
-#else
-    return false;
-#endif
 }
 
 // Local tweak: automatic resolution. Width/Height 0 in HighRes/config.ini
@@ -506,6 +496,23 @@ static void tig_video_measure_pixels(SDL_Window* window, bool fullscreen)
     }
 }
 
+// Whether (x, y) is inside 1-pixel checkerboard dithering.
+static bool tig_video_is_checker(const uint32_t* src, int src_pitch, int w, int h, int x, int y)
+{
+    if (x <= 0 || y <= 0 || x >= w - 1 || y >= h - 1) {
+        return false;
+    }
+    const uint32_t* p = src + y * src_pitch + x;
+    uint32_t e_px = p[0] | 0xFF000000u;
+    uint32_t l = p[-1] | 0xFF000000u, rr = p[1] | 0xFF000000u;
+    uint32_t u = p[-src_pitch] | 0xFF000000u, dn = p[src_pitch] | 0xFF000000u;
+    uint32_t ul = p[-src_pitch - 1] | 0xFF000000u, ur = p[-src_pitch + 1] | 0xFF000000u;
+    uint32_t dl = p[src_pitch - 1] | 0xFF000000u, dr = p[src_pitch + 1] | 0xFF000000u;
+    int cross_same = (l == u) + (l == rr) + (l == dn);
+    int diag_same = (ul == e_px) + (ur == e_px) + (dl == e_px) + (dr == e_px);
+    return l != e_px && cross_same >= 2 && diag_same >= 3;
+}
+
 static SDL_Texture* tig_video_smooth_frame(void)
 {
     SDL_Surface* surface = tig_video_state.surface;
@@ -552,19 +559,17 @@ static SDL_Texture* tig_video_smooth_frame(void)
         && !(tig_hd_has_sprites() && tig_scalefx_gpu_init("HighRes/shaders") && tig_scalefx_gpu_run(src, src_pitch, w, h, dst, dst_pitch))
         && !(tig_scalefx_init("HighRes/shaders") && tig_scalefx_run(src, src_pitch, w, h, dst, dst_pitch))
         && !(tig_scalefx_gpu_init("HighRes/shaders") && tig_scalefx_gpu_run(src, src_pitch, w, h, dst, dst_pitch))) {
-        // ScaleFX unavailable (no shaders / OpenGL): fall back to xBRZ.
-        tig_video_smooth = 2;
-        tig_video_smooth_label_frames = 120;
+        // ScaleFX unavailable (no shaders / OpenGL): plain pixels.
+        tig_video_set_smooth(0);
+        SDL_UnlockTexture(tig_video_smooth_texture);
+        return NULL;
     }
 
-    if (tig_video_smooth >= 2) {
-        if (tig_video_smooth == 2) {
-            tig_xbrz3x(src, src_pitch, w, h, dst, dst_pitch);
-        }
+    if (tig_video_smooth == 3) {
         // Checkerboard dithering (see-through walls) stays as crisp blocks.
         for (int y = 1; y < h - 1; y++) {
             for (int x = 1; x < w - 1; x++) {
-                if (tig_xbr_is_checker(src, src_pitch, w, h, x, y)) {
+                if (tig_video_is_checker(src, src_pitch, w, h, x, y)) {
                     uint32_t p = src[(size_t)y * src_pitch + x] | 0xFF000000u;
                     for (int k = 0; k < 3; k++) {
                         uint32_t* d = dst + (size_t)(y * 3 + k) * dst_pitch + x * 3;
@@ -575,8 +580,6 @@ static SDL_Texture* tig_video_smooth_frame(void)
                 }
             }
         }
-    } else {
-        tig_xbr3x(src, src_pitch, w, h, dst, dst_pitch);
     }
 
     // Local experiment: HD floor tiles over the upscaled lit frame.
@@ -878,14 +881,9 @@ int tig_video_flip(void)
     }
 
     if (tig_video_smooth_label_frames > 0) {
-        #ifdef TIG_HAVE_XBRZ
-        static const char* labels[] = { "Filter: off", "Filter: xBR", "Filter: xBRZ", "Filter: ScaleFX (GPU)" };
-#else
-        static const char* labels[] = { "Filter: off", "Filter: xBR", "Filter: xBR (xBRZ not built)", "Filter: ScaleFX (GPU)" };
-#endif
         tig_video_smooth_label_frames--;
         SDL_SetRenderDrawColor(tig_video_state.renderer, 255, 255, 255, SDL_ALPHA_OPAQUE);
-        SDL_RenderDebugText(tig_video_state.renderer, 8, 16, labels[tig_video_smooth % 4]);
+        SDL_RenderDebugText(tig_video_state.renderer, 8, 16, tig_video_smooth == 3 ? "HD graphics: on" : "HD graphics: off");
     }
 
     tig_video_overlay_draw();

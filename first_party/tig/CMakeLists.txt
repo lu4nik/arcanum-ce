@@ -67,7 +67,6 @@ set(SRCS
     "src/scalefx_gpu.c"
     "src/lit25d.c"
     "src/hd_sprites.c"
-    "src/xbr.c"
 )
 
 add_library(tig_common INTERFACE)
@@ -102,12 +101,6 @@ add_library(tig STATIC
 
 # Derive settings from common library.
 target_link_libraries(tig PUBLIC tig_common)
-
-# Fork tweak: optional GPL-3 xBRZ (see ARCANUM_XBRZ in the top CMakeLists).
-if(ARCANUM_XBRZ)
-    target_sources(tig PRIVATE "src/xbrz/xbrz.cpp" "src/xbrz_wrap.cpp")
-    target_compile_definitions(tig PRIVATE TIG_HAVE_XBRZ)
-endif()
 
 # Local tweak: ScaleFX upscaler uses OpenGL directly (macOS only).
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")

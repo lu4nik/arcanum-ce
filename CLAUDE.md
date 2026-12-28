@@ -14,11 +14,9 @@
 ## Збірка (macOS, arm64)
 
 ```sh
-cmake --build --preset macos-release -- -jobs 10     # особиста: out/build/macos, xBRZ увімкнено
+cmake --build --preset macos-release -- -jobs 10     # out/build/macos
 ```
 
-- `out/build/macos` це особиста збірка, з `ARCANUM_XBRZ=ON` (GPL-3, тільки для себе).
-- `out/pub` це публічна збірка, з `ARCANUM_XBRZ=OFF`. Саме вона йде в реліз.
 - Збирати поза sandbox: Xcode-генератор пише в DerivedData.
 - Ролики Bink: `scripts/build_ffmpeg_bink.sh` збирає `out/ffmpeg-bink`.
 - Windows: `.github/workflows/windows-release.yml` у форку. CI перевіряє clang-format.
