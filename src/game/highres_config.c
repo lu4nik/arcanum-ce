@@ -75,7 +75,7 @@ void highres_config_reset(void)
     highres_config.smooth = -1;
     highres_config.smooth_ui = true;
     highres_config.lighting = false;
-    highres_config.weather = 0;
+    highres_config.weather = 1;
     highres_config.save_sync[0] = '\0';
     highres_config.backdrop = true;
     highres_config.renderer = 0;
