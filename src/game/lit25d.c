@@ -43,6 +43,15 @@ static TigPalette lit25d_palette;
 #define LIT25D_MARGIN 256
 #define LIT25D_LAMP_H 55.0f
 static bool lit25d_margin_dirty;
+// How far the view has scrolled since the margin was last drawn: only the
+// sides where something came in are drawn again.
+static int lit25d_margin_dx;
+static int lit25d_margin_dy;
+// Things that move in the margin are redrawn this often while scrolling, and
+// once more when it is over.
+#define LIT25D_MARGIN_MS 150
+static bool lit25d_margin_stale;
+static Uint64 lit25d_margin_full_at;
 
 // HD sprites: which texel of which one every pixel shows (tig/hd_sprites.h),
 // laid out like the G-buffer. Only there when the game has a sprite pack.
@@ -231,63 +240,70 @@ void lit25d_clear(const TigRect* rect)
     }
 }
 
+// Moves the pixels of `area` by dx, dy inside it.
+static void lit25d_shift(TigVideoBuffer* buffer, const TigRect* area, int dx, int dy)
+{
+    TigVideoBufferData data;
+    int w = area->width - SDL_abs(dx);
+    int h = area->height - SDL_abs(dy);
+
+    if (w <= 0 || h <= 0 || tig_video_buffer_lock(buffer) != TIG_OK) {
+        return;
+    }
+    if (tig_video_buffer_data(buffer, &data) == TIG_OK && data.pixels != NULL) {
+        uint8_t* base = (uint8_t*)data.pixels + (ptrdiff_t)area->y * data.pitch + (ptrdiff_t)area->x * 4;
+        for (int i = 0; i < h; i++) {
+            // Rows that are still to be read must not be overwritten.
+            int y = dy > 0 ? h - 1 - i : i;
+            const uint32_t* src = (const uint32_t*)(base + (ptrdiff_t)(y + SDL_max(-dy, 0)) * data.pitch) + SDL_max(-dx, 0);
+            uint32_t* dst = (uint32_t*)(base + (ptrdiff_t)(y + SDL_max(dy, 0)) * data.pitch) + SDL_max(dx, 0);
+            int x = 0;
+#ifdef SDL_SSE2_INTRINSICS
+            // memmove is several times slower when it copies a few bytes back.
+            if (dy == 0 && dx < 0) {
+                for (; x + 4 <= w; x += 4) {
+                    _mm_storeu_si128((__m128i*)(dst + x), _mm_loadu_si128((const __m128i*)(src + x)));
+                }
+            }
+#endif
+            memmove(dst + x, src + x, (size_t)(w - x) * 4);
+        }
+    }
+    tig_video_buffer_unlock(buffer);
+}
+
 // Mirrors tig_window_scroll for the G-buffer.
 void lit25d_scroll(int dx, int dy)
 {
-    TigRect src_rect;
-    TigRect dst_rect;
-    TigVideoBufferBlitInfo vb_blit_info;
+    TigRect all = { 0, 0, lit25d_window_rect.width + 2 * LIT25D_MARGIN, lit25d_window_rect.height + 2 * LIT25D_MARGIN };
+    TigRect window = { LIT25D_MARGIN, LIT25D_MARGIN, lit25d_window_rect.width, lit25d_window_rect.height };
 
     if (lit25d_gbuf == NULL) {
         return;
     }
 
-    src_rect.x = 0;
-    src_rect.y = 0;
-    src_rect.width = lit25d_window_rect.width + 2 * LIT25D_MARGIN;
-    src_rect.height = lit25d_window_rect.height + 2 * LIT25D_MARGIN;
-    dst_rect = src_rect;
-
-    if (dx < 0) {
-        dst_rect.width += dx;
-        src_rect.x -= dx;
-        src_rect.width += dx;
-    } else {
-        dst_rect.x += dx;
-        dst_rect.width -= dx;
-        src_rect.width -= dx;
-    }
-
-    if (dy < 0) {
-        dst_rect.height += dy;
-        src_rect.y -= dy;
-        src_rect.height += dy;
-    } else {
-        dst_rect.y += dy;
-        dst_rect.height -= dy;
-        src_rect.height -= dy;
-    }
-
-    vb_blit_info.flags = 0;
-    vb_blit_info.src_video_buffer = lit25d_gbuf;
-    vb_blit_info.src_rect = &src_rect;
-    vb_blit_info.dst_video_buffer = lit25d_gbuf;
-    vb_blit_info.dst_rect = &dst_rect;
-    tig_video_buffer_blit(&vb_blit_info);
+    lit25d_shift(lit25d_gbuf, &all, dx, dy);
+    // The margin of these two stays empty: they are read on the screen only.
     if (lit25d_hdid != NULL) {
-        vb_blit_info.src_video_buffer = lit25d_hdid;
-        vb_blit_info.dst_video_buffer = lit25d_hdid;
-        tig_video_buffer_blit(&vb_blit_info);
+        lit25d_shift(lit25d_hdid, &window, dx, dy);
     }
     if (lit25d_hdground != NULL) {
-        vb_blit_info.src_video_buffer = lit25d_hdground;
-        vb_blit_info.dst_video_buffer = lit25d_hdground;
-        tig_video_buffer_blit(&vb_blit_info);
+        lit25d_shift(lit25d_hdground, &window, dx, dy);
     }
 
     // Stored anchors are relative to this origin, so moved pixels stay right.
     lit25d_origin_y += dy;
-    lit25d_margin_dirty = true;
+
+    if ((lit25d_margin_dx > 0 && dx < 0) || (lit25d_margin_dx < 0 && dx > 0)
+        || (lit25d_margin_dy > 0 && dy < 0) || (lit25d_margin_dy < 0 && dy > 0)) {
+        // There and back before it was drawn.
+        lit25d_margin_dirty = true;
+    }
+    lit25d_margin_dx += dx;
+    lit25d_margin_dy += dy;
+    if (SDL_abs(lit25d_margin_dx) >= LIT25D_MARGIN || SDL_abs(lit25d_margin_dy) >= LIT25D_MARGIN) {
+        lit25d_margin_dirty = true;
+    }
 }
 
 // Draws the same sprite into the G-buffer as one flat code: every opaque
@@ -649,6 +665,12 @@ bool lit25d_margin_pass(void)
     return lit25d_in_margin_pass;
 }
 
+// Scrolling is over, but the margin still shows things where they were.
+bool lit25d_margin_due(void)
+{
+    return lit25d_margin_stale && lit25d_active() && SDL_GetTicks() - lit25d_margin_full_at > LIT25D_MARGIN_MS;
+}
+
 // Draws the objects and roofs around the screen into the G-buffer only.
 void lit25d_draw_margin(GameDrawInfo* draw_info)
 {
@@ -658,30 +680,49 @@ void lit25d_draw_margin(GameDrawInfo* draw_info)
     int w = lit25d_window_rect.width;
     int h = lit25d_window_rect.height;
     int m = LIT25D_MARGIN;
+    int dx = lit25d_margin_dx;
+    int dy = lit25d_margin_dy;
+    TigRect strips[4];
+    int num_strips = 0;
 
-    if (!lit25d_active() || !lit25d_margin_dirty) {
+    if (!lit25d_active()) {
         return;
     }
+
+    if (lit25d_margin_dirty || lit25d_margin_due()
+        || ((dx != 0 || dy != 0) && SDL_GetTicks() - lit25d_margin_full_at > LIT25D_MARGIN_MS)) {
+        strips[num_strips++] = (TigRect) { -m, -m, w + 2 * m, m };
+        strips[num_strips++] = (TigRect) { -m, h, w + 2 * m, m };
+        strips[num_strips++] = (TigRect) { -m, 0, m, h };
+        strips[num_strips++] = (TigRect) { w, 0, m, h };
+        lit25d_margin_full_at = SDL_GetTicks();
+        // This one may be in the middle of a scroll.
+        lit25d_margin_stale = dx != 0 || dy != 0;
+    } else {
+        // The whole side that comes in, not just the new strip: a tall wall is
+        // drawn once its foot is near enough, and by then its top is well
+        // inside.
+        if (dx != 0) {
+            strips[num_strips++] = (TigRect) { dx > 0 ? -m : w, -m, m, h + 2 * m };
+        }
+        if (dy != 0) {
+            // Without the corner that is in the other one.
+            strips[num_strips++] = (TigRect) { dx > 0 ? 0 : -m, dy > 0 ? -m : h, dx != 0 ? w + m : w + 2 * m, m };
+        }
+        if (num_strips == 0) {
+            return;
+        }
+        lit25d_margin_stale = true;
+    }
     lit25d_margin_dirty = false;
+    lit25d_margin_dx = 0;
+    lit25d_margin_dy = 0;
 
-    TigRect strips[4] = {
-        { -m, -m, w + 2 * m, m },
-        { -m, h, w + 2 * m, m },
-        { -m, 0, m, h },
-        { w, 0, m, h },
-    };
-
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < num_strips; i++) {
         TigRect tmp = strips[i];
         tmp.x += m;
         tmp.y += m;
         tig_video_buffer_fill(lit25d_gbuf, &tmp, 0);
-        if (lit25d_hdid != NULL) {
-            tig_video_buffer_fill(lit25d_hdid, &tmp, 0);
-        }
-        if (lit25d_hdground != NULL) {
-            tig_video_buffer_fill(lit25d_hdground, &tmp, 0);
-        }
 
         TigRectListNode* node = tig_rect_node_create();
         node->rect = strips[i];
@@ -1772,7 +1813,9 @@ typedef struct LitHdSprite {
     uint8_t state;
     bool ahead; // The next poses were asked for too.
     uint8_t* mask;
-    TigRect rect; // Where it was last wanted.
+    // Where it was wanted on the screen while it was loading, less the view
+    // origin (so scrolling does not matter); empty if nowhere.
+    TigRect rect;
 } LitHdSprite;
 
 // One sprite on its way through the loader threads.
@@ -2212,6 +2255,7 @@ static void lit25d_hd_request(LitHdSprite* sprite)
     sprite->width = (short)source.width;
     sprite->height = (short)source.height;
     sprite->state = LIT_HD_LOADING;
+    sprite->rect.width = 0;
 
     SDL_LockMutex(lit25d_hd_mutex);
     *lit25d_hd_todo_tail = job;
@@ -2277,8 +2321,22 @@ static LitHdSprite* lit25d_hd_find(tig_art_id_t art_id, const TigRect* rect)
         }
         tig_art_between_set(between);
     }
-    if (sprite->state == LIT_HD_LOADING) {
-        sprite->rect = *rect;
+    if (sprite->state == LIT_HD_LOADING && !lit25d_in_margin_pass) {
+        int64_t origin_x;
+        int64_t origin_y;
+        TigRect box = *rect;
+        location_origin_get(&origin_x, &origin_y);
+        box.x -= (int)origin_x;
+        box.y -= (int)origin_y;
+        if (sprite->rect.width > 0) {
+            int right = SDL_max(box.x + box.width, sprite->rect.x + sprite->rect.width);
+            int bottom = SDL_max(box.y + box.height, sprite->rect.y + sprite->rect.height);
+            box.x = SDL_min(box.x, sprite->rect.x);
+            box.y = SDL_min(box.y, sprite->rect.y);
+            box.width = right - box.x;
+            box.height = bottom - box.y;
+        }
+        sprite->rect = box;
     }
     return sprite->state == LIT_HD_READY ? sprite : NULL;
 }
@@ -2349,10 +2407,15 @@ static void lit25d_hd_free_page(void)
     }
 }
 
+#define LIT25D_HD_FRESH 64
+
 // Takes in what the loader threads have finished. Between frames only.
 static void lit25d_hd_check_full(void)
 {
     static Uint64 last;
+    // Where the textures that came in belong.
+    static TigRect fresh[LIT25D_HD_FRESH];
+    static int num_fresh;
 
     if (lit25d_hd_sprites == NULL || lit25d_hd_mutex == NULL) {
         return;
@@ -2396,10 +2459,12 @@ static void lit25d_hd_check_full(void)
                     sprite->mask = job->mask;
                     job->mask = NULL;
                     sprite->state = LIT_HD_READY;
-                    if (!lit25d_hd_moves((tig_art_id_t)sprite->art)) {
-                        lit25d_hd_redraw = true;
-                    } else if (sprite->rect.width > 0) {
-                        gamelib_invalidate_rect(&(sprite->rect));
+                    if (sprite->rect.width > 0) {
+                        if (num_fresh < LIT25D_HD_FRESH) {
+                            fresh[num_fresh++] = sprite->rect;
+                        } else {
+                            lit25d_hd_redraw = true;
+                        }
                         sprite->rect.width = 0;
                     }
                 }
@@ -2409,12 +2474,26 @@ static void lit25d_hd_check_full(void)
         job = next;
     }
 
-    // Walls, ground and things may be anywhere, so show new ones all at once.
-    if (lit25d_hd_redraw && SDL_GetTicks() - last > 100) {
-        TigRect rect = { 0, 0, lit25d_window_rect.width, lit25d_window_rect.height };
+    // Several at once, and only their places: redrawing the whole screen takes
+    // 20 ms, which shows as a jump while scrolling.
+    if ((lit25d_hd_redraw || num_fresh > 0) && SDL_GetTicks() - last > 100) {
         last = SDL_GetTicks();
+        if (lit25d_hd_redraw) {
+            TigRect rect = { 0, 0, lit25d_window_rect.width, lit25d_window_rect.height };
+            gamelib_invalidate_rect(&rect);
+        } else {
+            int64_t origin_x;
+            int64_t origin_y;
+            location_origin_get(&origin_x, &origin_y);
+            for (int i = 0; i < num_fresh; i++) {
+                TigRect rect = fresh[i];
+                rect.x += (int)origin_x;
+                rect.y += (int)origin_y;
+                gamelib_invalidate_rect(&rect);
+            }
+        }
         lit25d_hd_redraw = false;
-        gamelib_invalidate_rect(&rect);
+        num_fresh = 0;
     }
 }
 
@@ -2488,7 +2567,11 @@ void lit25d_hd_mark(const TigArtBlitInfo* blit_info)
     if (lit25d_hdid == NULL || !lit25d_active()) {
         return;
     }
-    lit25d_hd_write(lit25d_hdid, lit25d_hd_sprite_for(blit_info), blit_info, 0);
+    // In the margin this only has it loaded ahead.
+    LitHdSprite* sprite = lit25d_hd_sprite_for(blit_info);
+    if (!lit25d_in_margin_pass) {
+        lit25d_hd_write(lit25d_hdid, sprite, blit_info, 0);
+    }
 }
 
 // A floor tile; `soft` = natural ground without straight edges.

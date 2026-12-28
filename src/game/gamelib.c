@@ -941,6 +941,12 @@ bool gamelib_draw(void)
         return false;
     }
 
+    if (!gamelib_dirty && lit25d_margin_due()) {
+        // Nothing to draw, but its surroundings are: any dirty rect will do.
+        TigRect corner = { 0, 0, 1, 1 };
+        gamelib_invalidate_rect(&corner);
+    }
+
     if (!gamelib_dirty) {
         return false;
     }
