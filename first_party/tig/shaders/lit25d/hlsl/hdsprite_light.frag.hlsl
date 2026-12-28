@@ -1,6 +1,7 @@
 cbuffer HdUniforms : register(b0, space3)
 {
     int4 _50_u_size : packoffset(c0);
+    float4 _50_u_world : packoffset(c1);
 };
 
 Texture2D<uint4> u_id : register(t1, space2);
@@ -57,21 +58,21 @@ uint2 id_at(int2 p)
     {
         return uint2(0u, 0u);
     }
-    return u_id.Load(int3(p, 0)).xy;
+    return u_id.Load(int3(p, 0)).xy & uint2(4294967295u, 65535u);
 }
 
 uint shift_id(uint id, int2 o)
 {
-    int _86;
+    int _90;
     if ((id >> uint(31)) != 0u)
     {
-        _86 = -o.x;
+        _90 = -o.x;
     }
     else
     {
-        _86 = o.x;
+        _90 = o.x;
     }
-    int sx = _86;
+    int sx = _90;
     return uint((int(id) + sx) + (o.y * 1024));
 }
 
@@ -100,38 +101,38 @@ void frag_main()
             int2 o = int2(i, j);
             int2 param_1 = p + o;
             uint2 d = id_at(param_1);
-            bool _194 = d.x == 0u;
-            bool _221;
-            if (!_194)
+            bool _198 = d.x == 0u;
+            bool _225;
+            if (!_198)
             {
-                bool _200 = c.y == 1u;
-                bool _206;
-                if (_200)
+                bool _204 = c.y == 1u;
+                bool _210;
+                if (_204)
                 {
-                    _206 = d.y == 1u;
+                    _210 = d.y == 1u;
                 }
                 else
                 {
-                    _206 = _200;
+                    _210 = _204;
                 }
-                bool _219;
-                if (!_206)
+                bool _223;
+                if (!_210)
                 {
                     uint param_2 = c.x;
                     int2 param_3 = o;
-                    _219 = d.x == shift_id(param_2, param_3);
+                    _223 = d.x == shift_id(param_2, param_3);
                 }
                 else
                 {
-                    _219 = _206;
+                    _223 = _210;
                 }
-                _221 = !_219;
+                _225 = !_223;
             }
             else
             {
-                _221 = _194;
+                _225 = _198;
             }
-            if (_221)
+            if (_225)
             {
                 continue;
             }
@@ -152,38 +153,38 @@ void frag_main()
             int2 o_1 = int2(i_1, j_1);
             int2 param_5 = p + o_1;
             uint2 d_1 = id_at(param_5);
-            bool _317 = d_1.x == 0u;
-            bool _344;
-            if (!_317)
+            bool _321 = d_1.x == 0u;
+            bool _348;
+            if (!_321)
             {
-                bool _323 = c.y == 1u;
-                bool _329;
-                if (_323)
+                bool _327 = c.y == 1u;
+                bool _333;
+                if (_327)
                 {
-                    _329 = d_1.y == 1u;
+                    _333 = d_1.y == 1u;
                 }
                 else
                 {
-                    _329 = _323;
+                    _333 = _327;
                 }
-                bool _342;
-                if (!_329)
+                bool _346;
+                if (!_333)
                 {
                     uint param_6 = c.x;
                     int2 param_7 = o_1;
-                    _342 = d_1.x == shift_id(param_6, param_7);
+                    _346 = d_1.x == shift_id(param_6, param_7);
                 }
                 else
                 {
-                    _342 = _329;
+                    _346 = _333;
                 }
-                _344 = !_342;
+                _348 = !_346;
             }
             else
             {
-                _344 = _317;
+                _348 = _321;
             }
-            if (_344)
+            if (_348)
             {
                 continue;
             }
@@ -193,6 +194,20 @@ void frag_main()
             miss += (max(e.x, max(e.y, e.z)) / (max(want.x, max(want.y, want.z)) + 0.0599999986588954925537109375f));
             m += 1.0f;
         }
+    }
+    bool _401 = c.y == 1u;
+    bool _414;
+    if (_401)
+    {
+        _414 = ((u_id.Load(int3(p, 0)).y >> uint(16)) & 3u) != 0u;
+    }
+    else
+    {
+        _414 = _401;
+    }
+    if (_414)
+    {
+        miss *= 0.699999988079071044921875f;
     }
     frag = float4(ratio, 1.0f - smoothstep(0.1599999964237213134765625f, 0.319999992847442626953125f, miss / m));
 }

@@ -708,10 +708,15 @@ static void lit_fill_uniforms(void)
 // frames are shown one late. Pairs of (texel, depth order).
 static uint32_t* lit_snap[2];
 static size_t lit_snap_size[2];
+static float lit_snap_world[2][4];
 
 static void lit_snapshot(int slot, int w, int h)
 {
     size_t need = (size_t)w * (size_t)h * 8;
+
+    lit_snap_world[slot][0] = lit_frame.world_x - (float)lit_frame.x;
+    lit_snap_world[slot][1] = lit_frame.world_y - (float)lit_frame.y;
+    lit_snap_world[slot][2] = (float)(SDL_GetTicks() % 3600000) / 1000.0f;
 
     if (lit_snap_size[slot] != need) {
         SDL_free(lit_snap[slot]);
@@ -741,7 +746,7 @@ static void lit_snapshot(int slot, int w, int h)
             if (gx >= 0 && gx < lit_frame.width) {
                 uint32_t cls = (g[gx] >> TIG_LIT25D_CLASS_SHIFT) & 15u;
                 if (cls == 0) {
-                    order = 1;
+                    order = 1 | (((g[gx] >> 21) & 7u) << 16);
                 } else if (cls == TIG_LIT25D_CLASS_ROOF) {
                     order = 60000;
                 } else if (cls != 15) {
@@ -875,7 +880,7 @@ bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint3
         }
         show = prev;
     }
-    tig_hd_set_frame(lit_snap[show], w, h);
+    tig_hd_set_frame(lit_snap[show], w, h, lit_snap_world[show]);
     SDL_WaitForGPUFences(lit_device, true, &lit_fence[show], 1);
     SDL_ReleaseGPUFence(lit_device, lit_fence[show]);
     lit_fence[show] = NULL;

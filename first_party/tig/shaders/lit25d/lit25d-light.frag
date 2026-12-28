@@ -195,6 +195,32 @@ float fog_noise(vec2 p, float period) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+float fog_noise2(vec2 p, vec2 period) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    vec2 k = vec2(127.1, 311.7);
+    float a = fract(sin(dot(mod(i, period), k)) * 43758.5453);
+    float b = fract(sin(dot(mod(i + vec2(1.0, 0.0), period), k)) * 43758.5453);
+    float c = fract(sin(dot(mod(i + vec2(0.0, 1.0), period), k)) * 43758.5453);
+    float d = fract(sin(dot(mod(i + vec2(1.0, 1.0), period), k)) * 43758.5453);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// Mist lies in long wisps that slide past each other, thinning out and
+// gathering again. 0..1.
+float fog_wisps(vec2 pw, float t) {
+    float swell = fog_noise(pw / 256.0 + vec2(t * 0.012, 0.0), 16.0) - 0.5;
+    float curl = fog_noise((pw + vec2(t * 5.0, 0.0)) / 64.0, 64.0) - 0.5;
+    float y = pw.y + 70.0 * swell + 16.0 * curl;
+    float a = fog_noise2(vec2((pw.x + t * 13.0) / 256.0, y / 32.0), vec2(16.0, 128.0));
+    float b = fog_noise2(vec2((pw.x + t * 7.0) / 128.0, y / 16.0 + 40.0), vec2(32.0, 256.0));
+    float c = fog_noise2(vec2((pw.x - t * 4.0) / 512.0, y / 64.0 + 9.0), vec2(8.0, 64.0));
+    float r = 1.0 - abs(2.0 * a - 1.0);
+    r = smoothstep(0.35, 1.0, r) * (0.55 + 0.45 * b);
+    float veil = smoothstep(0.35, 0.8, 0.6 * c + 0.4 * b);
+    return clamp(r * smoothstep(0.2, 0.65, c) + 0.45 * veil, 0.0, 1.0);
+}
+
 // Moving water. The view's world offset comes mod 4096, so every wave has a
 // whole number of wavelengths in 4096 pixels (world y counts double: the
 // iso view halves it) and the pattern stays seamless when the offset wraps.
@@ -715,12 +741,11 @@ void main() {
     bool fog_here = (!indoor || cls == 1u || cls == 3u || cls == 4u) && !revealed;
     if (u_fog > 0.0 && fog_here) {
         vec2 pw = vec2(q) + u_weather.yz;
-        vec2 drift = vec2(u_time * 7.0, u_time * 2.5);
-        float n = 0.6 * fog_noise((pw + drift) / 128.0, 32.0)
-            + 0.4 * fog_noise((pw + drift * 1.8) / 64.0, 64.0);
-        float bank = 0.08 + 0.92 * smoothstep(0.3, 0.8, n);
+        // On what stands in it the wisp is the one at its foot, so it wraps
+        // around things instead of being printed on them.
+        float bank = 0.06 + 0.94 * fog_wisps(vec2(pw.x, pw.y + 0.6 * max(w.z, 0.0)), u_time);
         float low = exp(-max(w.z, 0.0) / 55.0);
-        float amount = clamp(u_fog * (0.05 + 0.66 * bank * low), 0.0, 0.8);
+        float amount = clamp(u_fog * (0.04 + 0.74 * bank * low), 0.0, 0.8);
         vec3 fogc = vec3(0.60, 0.64, 0.68) * mix(1.0, 0.36, u_night) * u_grade.xyz;
         fogc += acc * 0.30 / (1.0 + dot(acc, vec3(0.333)) * 0.5);
         outc = mix(outc, fogc, amount);

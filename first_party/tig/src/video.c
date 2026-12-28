@@ -769,7 +769,7 @@ int tig_video_flip(void)
 
     // Local experiment: 2.5D lighting pass. Lights a copy of the frame and
     // presents that instead, so the game's own (dirty-rect) frame stays intact.
-    tig_hd_set_frame(NULL, 0, 0);
+    tig_hd_set_frame(NULL, 0, 0, NULL);
     SDL_Surface* unlit_surface = tig_video_state.surface;
     if (tig_lit25d_mode() != 0 && SDL_BYTESPERPIXEL(unlit_surface->format) == 4) {
         static SDL_Surface* lit_surface;

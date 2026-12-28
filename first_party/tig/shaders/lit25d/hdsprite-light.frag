@@ -8,13 +8,14 @@ layout(set = 2, binding = 0) uniform sampler2D u_lit;        // lit frame
 layout(set = 2, binding = 1) uniform usampler2D u_id;        // x = sprite texel, y = depth order
 layout(set = 2, binding = 2) uniform sampler2DArray u_orig;  // the sprites' original pixels
 layout(std140, set = 3, binding = 0) uniform HdUniforms {
-    ivec4 u_size; // game frame w, h
+    ivec4 u_size;  // game frame w, h
+    vec4 u_world;  // pixel -> world x, y (mod 4096), z = time
 };
 layout(location = 0) out vec4 frag;
 
 uvec2 id_at(ivec2 p) {
     if (p.x < 0 || p.y < 0 || p.x >= u_size.x || p.y >= u_size.y) return uvec2(0u);
-    return texelFetch(u_id, p, 0).rg;
+    return texelFetch(u_id, p, 0).rg & uvec2(0xFFFFFFFFu, 0xFFFFu);
 }
 // The same sprite's texel `o` pixels away on screen.
 uint shift_id(uint id, ivec2 o) {
@@ -57,5 +58,7 @@ void main() {
             miss += max(e.r, max(e.g, e.b)) / (max(want.r, max(want.g, want.b)) + 0.06);
             m += 1.0;
         }
+    // Moving water never quite looks like its picture.
+    if (c.y == 1u && ((texelFetch(u_id, p, 0).g >> 16) & 3u) != 0u) miss *= 0.7;
     frag = vec4(ratio, 1.0 - smoothstep(0.16, 0.32, miss / m));
 }

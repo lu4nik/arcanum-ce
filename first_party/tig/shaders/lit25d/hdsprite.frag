@@ -7,14 +7,17 @@ layout(set = 2, binding = 0) uniform sampler2D u_up;         // upscaled lit fra
 layout(set = 2, binding = 1) uniform usampler2D u_id;        // x = sprite texel, y = depth order
 layout(set = 2, binding = 2) uniform sampler2D u_ratio;      // pass 1
 layout(set = 2, binding = 3) uniform sampler2DArray u_hd;    // HD sprites, 3x the texel grid
+layout(set = 2, binding = 4) uniform sampler2D u_ground_own; // hdsprite-ground.frag
+layout(set = 2, binding = 5) uniform sampler2D u_ground_all;
 layout(std140, set = 3, binding = 0) uniform HdUniforms {
-    ivec4 u_size; // game frame w, h
+    ivec4 u_size;  // game frame w, h
+    vec4 u_world;  // pixel -> world x, y (mod 4096), z = time
 };
 layout(location = 0) out vec4 frag;
 
 uvec2 id_at(ivec2 p) {
     if (p.x < 0 || p.y < 0 || p.x >= u_size.x || p.y >= u_size.y) return uvec2(0u);
-    return texelFetch(u_id, p, 0).rg;
+    return texelFetch(u_id, p, 0).rg & uvec2(0xFFFFFFFFu, 0xFFFFu);
 }
 uint shift_id(uint id, ivec2 o) {
     int sx = (id >> 31) != 0u ? -o.x : o.x;
@@ -31,6 +34,46 @@ bool solid(uint id) {
     return (int(hd(id, ivec2(1)).a * 255.0 + 0.5) & 1) != 0;
 }
 
+// Bits: 1 = water, 2 = shore, 4 = natural ground.
+uint ground_at(ivec2 p) {
+    if (p.x < 0 || p.y < 0 || p.x >= u_size.x || p.y >= u_size.y) return 0u;
+    uvec2 d = texelFetch(u_id, p, 0).rg;
+    return d.x != 0u && (d.y & 0xFFFFu) == 1u ? d.y >> 16 : 0u;
+}
+float hash(vec2 c, float period) {
+    c = mod(c, period);
+    return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453);
+}
+float noise(vec2 p, float period) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i, period), hash(i + vec2(1.0, 0.0), period), f.x),
+        mix(hash(i + vec2(0.0, 1.0), period), hash(i + vec2(1.0, 1.0), period), f.x), f.y);
+}
+// `at` in game pixels.
+vec4 ground_mean(sampler2D tex, vec2 at) {
+    at -= 0.5;
+    ivec2 i = ivec2(floor(at));
+    vec2 f = at - vec2(i);
+    vec4 sum = vec4(0.0);
+    for (int k = 0; k < 4; k++) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        ivec2 t = clamp(i + o, ivec2(0), u_size.xy - 1);
+        sum += ((k & 1) != 0 ? f.x : 1.0 - f.x) * ((k >> 1) != 0 ? f.y : 1.0 - f.y) * texelFetch(tex, t, 0);
+    }
+    return sum;
+}
+// Where natural ground takes its picture from: the straight edges of the tiles
+// are bent, so that a shore or a patch of grass does not end in squares.
+vec2 bend(vec2 w) {
+    w = w * vec2(1.0, 2.0);
+    // Long and gentle, or the grain of the ground turns into swirls.
+    vec2 b = vec2(noise(w / 128.0, 32.0), noise(w / 128.0 + 13.0, 32.0)) - 0.5;
+    b += 0.4 * (vec2(noise(w / 64.0 + 31.0, 64.0), noise(w / 64.0 + 47.0, 64.0)) - 0.5);
+    return b * vec2(28.0, 14.0);
+}
+
 void main() {
     ivec2 p3 = ivec2(gl_FragCoord.xy);
     ivec2 p = p3 / 3;
@@ -42,6 +85,25 @@ void main() {
     vec4 own = vec4(0.0);
     if (c.x != 0u) {
         own = hd(c.x, sub);
+        if (c.y == 1u && (ground_at(p) & 4u) != 0u) {
+            vec2 b = bend(vec2(p3) / 3.0 + u_world.xy);
+            for (int k = 0; k < 3; k++) {
+                ivec2 t3 = p3 + ivec2(floor(b * 3.0 + 0.5));
+                ivec2 t = t3 / 3;
+                if (t3.x >= 0 && t3.y >= 0 && (ground_at(t) & 4u) != 0u) {
+                    own = hd(id_at(t).x, t3 - t * 3);
+                    // The colour runs from tile to tile, along a ragged line.
+                    vec2 at = (vec2(t3) + 0.5) / 3.0;
+                    vec2 r = (vec2(p3) / 3.0 + u_world.xy) * vec2(1.0, 2.0) / 16.0;
+                    vec2 rag = (vec2(noise(r, 256.0), noise(r + 91.0, 256.0)) - 0.5) * vec2(18.0, 9.0);
+                    vec4 mean = texelFetch(u_ground_own, t, 0);
+                    vec4 all = ground_mean(u_ground_all, at + rag);
+                    if (all.a > 0.99) own.rgb = max(own.rgb + all.rgb - mean.rgb, 0.0);
+                    break;
+                }
+                b *= 0.5;
+            }
+        }
         // Light between the pixels of the same sprite.
         vec2 f = (vec2(sub) + 0.5) / 3.0 - 0.5;
         ivec2 s = ivec2(f.x < 0.0 ? -1 : 1, f.y < 0.0 ? -1 : 1);

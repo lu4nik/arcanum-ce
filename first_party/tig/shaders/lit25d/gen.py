@@ -21,6 +21,7 @@ SHADERS = [
     ("lit25d_light", "lit25d-light.frag", "frag"),
     ("lit25d_hd", "lit25d-hd.frag", "frag"),
     ("hdsprite_light", "hdsprite-light.frag", "frag"),
+    ("hdsprite_ground", "hdsprite-ground.frag", "frag"),
     ("hdsprite", "hdsprite.frag", "frag"),
 ]
 
