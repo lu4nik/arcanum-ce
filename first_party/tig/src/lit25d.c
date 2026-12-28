@@ -708,7 +708,7 @@ static void lit_fill_uniforms(void)
 // frames are shown one late. Pairs of (texel, depth order).
 static uint32_t* lit_snap[2];
 static size_t lit_snap_size[2];
-static float lit_snap_world[2][4];
+static float lit_snap_world[2][8];
 
 static void lit_snapshot(int slot, int w, int h)
 {
@@ -717,6 +717,14 @@ static void lit_snapshot(int slot, int w, int h)
     lit_snap_world[slot][0] = lit_frame.world_x - (float)lit_frame.x;
     lit_snap_world[slot][1] = lit_frame.world_y - (float)lit_frame.y;
     lit_snap_world[slot][2] = (float)(SDL_GetTicks() % 3600000) / 1000.0f;
+    // The hue of fogc in lit25d-light.frag.
+    float vr = 0.60f * lit_frame.grade[0];
+    float vg = 0.64f * lit_frame.grade[1];
+    float vb = 0.68f * lit_frame.grade[2];
+    float vm = SDL_max((vr + vg + vb) / 3.0f, 0.001f);
+    lit_snap_world[slot][4] = vr / vm;
+    lit_snap_world[slot][5] = vg / vm;
+    lit_snap_world[slot][6] = vb / vm;
 
     if (lit_snap_size[slot] != need) {
         SDL_free(lit_snap[slot]);
@@ -902,7 +910,13 @@ bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint3
         return false;
     }
     for (int y = 0; y < h; y++) {
-        memcpy(dst + (size_t)y * (size_t)dst_pitch_px, down + (size_t)y * (size_t)w * 4, (size_t)w * 4);
+        uint32_t* row = dst + (size_t)y * (size_t)dst_pitch_px;
+        memcpy(row, down + (size_t)y * (size_t)w * 4, (size_t)w * 4);
+        if (!tig_hd_has_sprites()) {
+            for (int x = 0; x < w; x++) {
+                row[x] |= 0xFF000000u;
+            }
+        }
     }
     SDL_UnmapGPUTransferBuffer(lit_device, tb);
     return true;

@@ -1756,6 +1756,7 @@ void frag_main()
     }
     bool revealed = _4302;
     bool fog_here = ((((!indoor) || (cls == 1u)) || (cls == 3u)) || (cls == 4u)) && (!revealed);
+    float3 veil = 0.0f.xxx;
     if ((_194_u_weather.x > 0.0f) && fog_here)
     {
         float2 pw_1 = float2(q) + _194_u_weather.yz;
@@ -1767,11 +1768,13 @@ void frag_main()
         float3 fogc = (float3(0.60000002384185791015625f, 0.63999998569488525390625f, 0.680000007152557373046875f) * lerp(1.0f, 0.36000001430511474609375f, _194_u_params.w)) * _194_u_grade.xyz;
         fogc += ((acc * 0.300000011920928955078125f) / (1.0f + (dot(acc, 0.333000004291534423828125f.xxx) * 0.5f)).xxx);
         outc = lerp(outc, fogc, amount.xxx);
+        veil = fogc * amount;
     }
     if (smoke > 0.0f)
     {
         float3 smokec = (float3(0.62000000476837158203125f, 0.61000001430511474609375f, 0.60000002384185791015625f) * lerp(1.0f, 0.20000000298023223876953125f, _194_u_params.w)) * _194_u_grade.xyz;
         outc = lerp(outc, smokec, (smoke * 0.5f).xxx);
+        veil = lerp(veil, smokec, (smoke * 0.5f).xxx);
     }
     outc += glow;
     if (((_194_u_iparams.w & 2048) == 0) && (cls != 4u))
@@ -1781,33 +1784,33 @@ void frag_main()
         {
             foot_1 -= 65536;
         }
-        float _4449;
+        float _4459;
         if (cls == 0u)
         {
-            _4449 = -1000000.0f;
+            _4459 = -1000000.0f;
         }
         else
         {
-            _4449 = float(foot_1) - ((cls == 3u) ? 24.0f : 4.0f);
+            _4459 = float(foot_1) - ((cls == 3u) ? 24.0f : 4.0f);
         }
-        float front = _4449;
+        float front = _4459;
         for (int i_5 = 0; i_5 < int(_194_u_weather.w); i_5++)
         {
             float4 c = _194_u_candle[i_5];
             float2 v = (float2(q) + 0.5f.xx) - c.xy;
             float2 g = v + float2(0.0f, 3.0f);
             float r2_1 = dot(g, g);
-            bool _4496 = r2_1 > 1600.0f;
-            bool _4504;
-            if (!_4496)
+            bool _4506 = r2_1 > 1600.0f;
+            bool _4514;
+            if (!_4506)
             {
-                _4504 = front > c.z;
+                _4514 = front > c.z;
             }
             else
             {
-                _4504 = _4496;
+                _4514 = _4506;
             }
-            if (_4504)
+            if (_4514)
             {
                 continue;
             }
@@ -1819,7 +1822,7 @@ void frag_main()
             outc = lerp(outc, f.xyz, f.w.xxx);
         }
     }
-    frag = float4(min(outc, 1.0f.xxx), 1.0f);
+    frag = float4(min(outc, 1.0f.xxx), 1.0f - clamp(dot(veil, 0.3333333432674407958984375f.xxx), 0.0f, 1.0f));
 }
 
 SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)

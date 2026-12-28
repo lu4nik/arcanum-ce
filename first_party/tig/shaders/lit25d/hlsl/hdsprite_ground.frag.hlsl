@@ -2,6 +2,7 @@ cbuffer HdUniforms : register(b0, space3)
 {
     int4 _51_u_size : packoffset(c0);
     float4 _51_u_world : packoffset(c1);
+    float4 _51_u_veil : packoffset(c2);
 };
 
 Texture2D<uint4> u_id : register(t0, space2);

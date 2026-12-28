@@ -10,6 +10,7 @@ layout(set = 2, binding = 2) uniform sampler2DArray u_orig;  // the sprites' ori
 layout(std140, set = 3, binding = 0) uniform HdUniforms {
     ivec4 u_size;  // game frame w, h
     vec4 u_world;  // pixel -> world x, y (mod 4096), z = time
+    vec4 u_veil;   // colour of fog and smoke, mean 1
 };
 layout(location = 0) out vec4 frag;
 
@@ -26,6 +27,12 @@ vec4 orig(uint id) {
     return texelFetch(u_orig, ivec3(int(id & 1023u), int((id >> 10) & 1023u), int((id >> 20) & 255u)), 0);
 }
 
+// The veil of fog and smoke is laid over the light, not part of it.
+vec3 unveiled(ivec2 p) {
+    vec4 l = texelFetch(u_lit, p, 0);
+    return max(l.rgb - (1.0 - l.a) * u_veil.rgb, 0.0);
+}
+
 void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     uvec2 c = id_at(p);
@@ -40,7 +47,7 @@ void main() {
             uvec2 d = id_at(p + o);
             if (d.x == 0u || !((c.y == 1u && d.y == 1u) || d.x == shift_id(c.x, o))) continue;
             float w = exp(-0.35 * float(i * i + j * j));
-            lit += w * texelFetch(u_lit, p + o, 0).rgb;
+            lit += w * unveiled(p + o);
             base += w * orig(d.x).rgb;
             n += w;
         }
@@ -54,8 +61,8 @@ void main() {
             uvec2 d = id_at(p + o);
             if (d.x == 0u || !((c.y == 1u && d.y == 1u) || d.x == shift_id(c.x, o))) continue;
             vec3 want = orig(d.x).rgb * ratio;
-            vec3 e = abs(texelFetch(u_lit, p + o, 0).rgb - want);
-            miss += max(e.r, max(e.g, e.b)) / (max(want.r, max(want.g, want.b)) + 0.06);
+            vec3 e = abs(unveiled(p + o) - want);
+            miss += max(e.r, max(e.g, e.b)) / (max(want.r, max(want.g, want.b)) + 0.06 + 0.3 * (1.0 - texelFetch(u_lit, p + o, 0).a));
             m += 1.0;
         }
     // Moving water never quite looks like its picture.

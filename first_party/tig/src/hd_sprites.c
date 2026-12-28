@@ -146,7 +146,7 @@ uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd)
     return (uint32_t)(up->x + 1) | ((uint32_t)(up->y + 1) << 10) | ((uint32_t)up->page << 20);
 }
 
-static float hd_world[4];
+static float hd_world[8];
 
 void tig_hd_set_frame(uint32_t* ids, int w, int h, const float* world)
 {
@@ -206,7 +206,7 @@ static bool hd_init(SDL_GPUDevice* device)
 
     SDL_GPUShader* vs = tig_lit25d_make_shader(device, "lit25d_vert", lit25d_vert_msl, lit25d_vert_hlsl, true, 0);
     SDL_GPUShader* light = tig_lit25d_make_shader(device, "hdsprite_light", hdsprite_light_msl, hdsprite_light_hlsl, false, 3);
-    SDL_GPUShader* fs = tig_lit25d_make_shader(device, "hdsprite", hdsprite_msl, hdsprite_hlsl, false, 6);
+    SDL_GPUShader* fs = tig_lit25d_make_shader(device, "hdsprite", hdsprite_msl, hdsprite_hlsl, false, 7);
     SDL_GPUShader* ground = tig_lit25d_make_shader(device, "hdsprite_ground", hdsprite_ground_msl, hdsprite_ground_hlsl, false, 2);
     hd_ground_pipeline = hd_make_pipeline(vs, ground, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
     if (ground != NULL) SDL_ReleaseGPUShader(device, ground);
@@ -355,11 +355,12 @@ static void hd_flush_uploads(SDL_GPUCopyPass* copy)
 static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline, SDL_GPUTexture* target_tex, SDL_GPUTexture** textures, int num)
 {
     SDL_GPUColorTargetInfo target;
-    SDL_GPUTextureSamplerBinding bind[6];
+    SDL_GPUTextureSamplerBinding bind[7];
     struct {
         int32_t size[4];
-        float world[4];
-    } uniforms = { { hd_w, hd_h, 0, 0 }, { hd_world[0], hd_world[1], hd_world[2], hd_world[3] } };
+        float world[8];
+    } uniforms = { { hd_w, hd_h, 0, 0 }, { 0 } };
+    memcpy(uniforms.world, hd_world, sizeof(hd_world));
 
     SDL_zero(target);
     target.texture = target_tex;
@@ -426,7 +427,7 @@ SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, 
         hd_world[3] = (float)i;
         hd_pass(cmd, hd_ground_pipeline, hd_ground_tex[i], ground_in, 2);
     }
-    SDL_GPUTexture* in[] = { up, hd_id_tex, hd_ratio_tex, hd_hd_tex, hd_ground_tex[0], hd_ground_tex[1] };
-    hd_pass(cmd, hd_pipeline, hd_out_tex, in, 6);
+    SDL_GPUTexture* in[] = { up, hd_id_tex, hd_ratio_tex, hd_hd_tex, hd_ground_tex[0], hd_ground_tex[1], lit };
+    hd_pass(cmd, hd_pipeline, hd_out_tex, in, 7);
     return hd_out_tex;
 }

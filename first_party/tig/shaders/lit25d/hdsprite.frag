@@ -9,9 +9,11 @@ layout(set = 2, binding = 2) uniform sampler2D u_ratio;      // pass 1
 layout(set = 2, binding = 3) uniform sampler2DArray u_hd;    // HD sprites, 3x the texel grid
 layout(set = 2, binding = 4) uniform sampler2D u_ground_own; // hdsprite-ground.frag
 layout(set = 2, binding = 5) uniform sampler2D u_ground_all;
+layout(set = 2, binding = 6) uniform sampler2D u_lit; // 1 - alpha = how bright the veil is
 layout(std140, set = 3, binding = 0) uniform HdUniforms {
     ivec4 u_size;  // game frame w, h
     vec4 u_world;  // pixel -> world x, y (mod 4096), z = time
+    vec4 u_veil;   // colour of fog and smoke, mean 1
 };
 layout(location = 0) out vec4 frag;
 
@@ -110,16 +112,19 @@ void main() {
         vec2 a = abs(f);
         vec4 sum = vec4(0.0);
         float n = 0.0;
+        float veil = 0.0;
         for (int k = 0; k < 4; k++) {
             ivec2 o = ivec2((k & 1) * s.x, (k >> 1) * s.y);
             uvec2 d = id_at(p + o);
             if (d.x == 0u || !((c.y == 1u && d.y == 1u) || d.x == shift_id(c.x, o))) continue;
             float w = ((k & 1) != 0 ? a.x : 1.0 - a.x) * ((k >> 1) != 0 ? a.y : 1.0 - a.y);
             sum += w * texelFetch(u_ratio, p + o, 0);
+            veil += w * (1.0 - texelFetch(u_lit, p + o, 0).a);
             n += w;
         }
         sum /= n;
-        own = vec4(mix(up, clamp(own.rgb * sum.rgb, 0.0, 1.0), sum.w), own.a);
+        veil /= n;
+        own = vec4(mix(up, clamp(own.rgb * sum.rgb + veil * u_veil.rgb, 0.0, 1.0), sum.w), own.a);
     }
 
     // Neighbouring sprites whose HD outline reaches here.
@@ -145,7 +150,8 @@ void main() {
             vec4 h = hd(here, sub);
             if (h.a <= (is_front ? 0.02 : back.a)) continue;
             vec4 r = texelFetch(u_ratio, p + o, 0);
-            h = vec4(clamp(h.rgb * r.rgb, 0.0, 1.0), h.a * r.w);
+            float v = 1.0 - texelFetch(u_lit, p + o, 0).a;
+            h = vec4(clamp(h.rgb * r.rgb + v * u_veil.rgb, 0.0, 1.0), h.a * r.w);
             if (is_front) { front = h; front_order = d.y; } else { back = h; }
         }
 

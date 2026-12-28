@@ -2,6 +2,7 @@ cbuffer HdUniforms : register(b0, space3)
 {
     int4 _83_u_size : packoffset(c0);
     float4 _83_u_world : packoffset(c1);
+    float4 _83_u_veil : packoffset(c2);
 };
 
 Texture2D<uint4> u_id : register(t1, space2);
@@ -16,6 +17,8 @@ Texture2D<float4> u_ground_all : register(t5, space2);
 SamplerState _u_ground_all_sampler : register(s5, space2);
 Texture2D<float4> u_ratio : register(t2, space2);
 SamplerState _u_ratio_sampler : register(s2, space2);
+Texture2D<float4> u_lit : register(t6, space2);
+SamplerState _u_lit_sampler : register(s6, space2);
 
 static float4 gl_FragCoord;
 static float4 frag;
@@ -350,75 +353,78 @@ void frag_main()
         float2 a = abs(f);
         float4 sum = 0.0f.xxxx;
         float n = 0.0f;
-        float _779;
-        float _792;
+        float veil = 0.0f;
+        float _780;
+        float _793;
         for (int k_1 = 0; k_1 < 4; k_1++)
         {
             int2 o = int2((k_1 & 1) * s.x, (k_1 >> 1) * s.y);
             int2 param_14 = p + o;
             uint2 d = id_at(param_14);
-            bool _744 = d.x == 0u;
-            bool _771;
-            if (!_744)
+            bool _745 = d.x == 0u;
+            bool _772;
+            if (!_745)
             {
-                bool _750 = c.y == 1u;
-                bool _756;
-                if (_750)
+                bool _751 = c.y == 1u;
+                bool _757;
+                if (_751)
                 {
-                    _756 = d.y == 1u;
+                    _757 = d.y == 1u;
                 }
                 else
                 {
-                    _756 = _750;
+                    _757 = _751;
                 }
-                bool _769;
-                if (!_756)
+                bool _770;
+                if (!_757)
                 {
                     uint param_15 = c.x;
                     int2 param_16 = o;
-                    _769 = d.x == shift_id(param_15, param_16);
+                    _770 = d.x == shift_id(param_15, param_16);
                 }
                 else
                 {
-                    _769 = _756;
+                    _770 = _757;
                 }
-                _771 = !_769;
+                _772 = !_770;
             }
             else
             {
-                _771 = _744;
+                _772 = _745;
             }
-            if (_771)
+            if (_772)
             {
                 continue;
             }
             if ((k_1 & 1) != 0)
             {
-                _779 = a.x;
+                _780 = a.x;
             }
             else
             {
-                _779 = 1.0f - a.x;
+                _780 = 1.0f - a.x;
             }
             if ((k_1 >> 1) != 0)
             {
-                _792 = a.y;
+                _793 = a.y;
             }
             else
             {
-                _792 = 1.0f - a.y;
+                _793 = 1.0f - a.y;
             }
-            float w = _779 * _792;
+            float w = _780 * _793;
             sum += (u_ratio.Load(int3(p + o, 0)) * w);
+            veil += (w * (1.0f - u_lit.Load(int3(p + o, 0)).w));
             n += w;
         }
         sum /= n.xxxx;
-        own = float4(lerp(up, clamp(own.xyz * sum.xyz, 0.0f.xxx, 1.0f.xxx), sum.w.xxx), own.w);
+        veil /= n;
+        own = float4(lerp(up, clamp((own.xyz * sum.xyz) + (_83_u_veil.xyz * veil), 0.0f.xxx, 1.0f.xxx), sum.w.xxx), own.w);
     }
     float4 front = 0.0f.xxxx;
     float4 back = 0.0f.xxxx;
     uint front_order = c.y;
-    float _962;
+    float _985;
     for (int j = -1; j <= 1; j++)
     {
         for (int i = -1; i <= 1; i++)
@@ -456,37 +462,37 @@ void frag_main()
                     }
                 }
             }
-            bool _939;
+            bool _962;
             if (over)
             {
-                bool _930 = front.w == 0.0f;
-                bool _938;
-                if (!_930)
+                bool _953 = front.w == 0.0f;
+                bool _961;
+                if (!_953)
                 {
-                    _938 = d_1.y > front_order;
+                    _961 = d_1.y > front_order;
                 }
                 else
                 {
-                    _938 = _930;
+                    _961 = _953;
                 }
-                _939 = _938;
+                _962 = _961;
             }
             else
             {
-                _939 = over;
+                _962 = over;
             }
-            bool is_front = _939;
-            bool _941 = !is_front;
-            bool _949;
-            if (_941)
+            bool is_front = _962;
+            bool _964 = !is_front;
+            bool _972;
+            if (_964)
             {
-                _949 = (own.w > 0.9900000095367431640625f) || over;
+                _972 = (own.w > 0.9900000095367431640625f) || over;
             }
             else
             {
-                _949 = _941;
+                _972 = _964;
             }
-            if (_949)
+            if (_972)
             {
                 continue;
             }
@@ -495,18 +501,19 @@ void frag_main()
             float4 h = hd(param_24, param_25);
             if (is_front)
             {
-                _962 = 0.0199999995529651641845703125f;
+                _985 = 0.0199999995529651641845703125f;
             }
             else
             {
-                _962 = back.w;
+                _985 = back.w;
             }
-            if (h.w <= _962)
+            if (h.w <= _985)
             {
                 continue;
             }
             float4 r_1 = u_ratio.Load(int3(p + o_1, 0));
-            h = float4(clamp(h.xyz * r_1.xyz, 0.0f.xxx, 1.0f.xxx), h.w * r_1.w);
+            float v = 1.0f - u_lit.Load(int3(p + o_1, 0)).w;
+            h = float4(clamp((h.xyz * r_1.xyz) + (_83_u_veil.xyz * v), 0.0f.xxx, 1.0f.xxx), h.w * r_1.w);
             if (is_front)
             {
                 front = h;

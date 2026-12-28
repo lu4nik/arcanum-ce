@@ -9,6 +9,7 @@ layout(set = 2, binding = 1) uniform sampler2DArray u_orig;  // the sprites' ori
 layout(std140, set = 3, binding = 0) uniform HdUniforms {
     ivec4 u_size;  // game frame w, h
     vec4 u_world;  // pixel -> world x, y (mod 4096), z = time, w = see above
+    vec4 u_veil;   // colour of fog and smoke, mean 1
 };
 layout(location = 0) out vec4 frag;
 

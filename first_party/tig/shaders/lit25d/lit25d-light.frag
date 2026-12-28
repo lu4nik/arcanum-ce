@@ -739,6 +739,9 @@ void main() {
     // Except inside a building the player has entered (roof lifted).
     bool revealed = cls != 0u && ((code >> 21) & 1u) != 0u;
     bool fog_here = (!indoor || cls == 1u || cls == 3u || cls == 4u) && !revealed;
+    // How bright the veil (fog, smoke) is that lies over the scene: goes out
+    // in alpha, so that the HD pass can take it off and lay it back.
+    vec3 veil = vec3(0.0);
     if (u_fog > 0.0 && fog_here) {
         vec2 pw = vec2(q) + u_weather.yz;
         // On what stands in it the wisp is the one at its foot, so it wraps
@@ -749,11 +752,13 @@ void main() {
         vec3 fogc = vec3(0.60, 0.64, 0.68) * mix(1.0, 0.36, u_night) * u_grade.xyz;
         fogc += acc * 0.30 / (1.0 + dot(acc, vec3(0.333)) * 0.5);
         outc = mix(outc, fogc, amount);
+        veil = fogc * amount;
     }
     // Smoke veils what is behind it, lit by the scene's ambient light.
     if (smoke > 0.0) {
         vec3 smokec = vec3(0.62, 0.61, 0.60) * mix(1.0, 0.2, u_night) * u_grade.xyz;
         outc = mix(outc, smokec, smoke * 0.5);
+        veil = mix(veil, smokec, smoke * 0.5);
     }
     outc += glow;
     // Candles (ARCANUM_LIT25D_SKIP bit 2048 off). The game drew its
@@ -774,5 +779,5 @@ void main() {
             outc = mix(outc, f.rgb, f.a);
         }
     }
-    frag = vec4(min(outc, vec3(1.0)), 1.0);
+    frag = vec4(min(outc, vec3(1.0)), 1.0 - clamp(dot(veil, vec3(1.0 / 3.0)), 0.0, 1.0));
 }

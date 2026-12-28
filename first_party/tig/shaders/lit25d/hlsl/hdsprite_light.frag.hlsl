@@ -1,7 +1,8 @@
 cbuffer HdUniforms : register(b0, space3)
 {
-    int4 _50_u_size : packoffset(c0);
-    float4 _50_u_world : packoffset(c1);
+    int4 _55_u_size : packoffset(c0);
+    float4 _55_u_world : packoffset(c1);
+    float4 _55_u_veil : packoffset(c2);
 };
 
 Texture2D<uint4> u_id : register(t1, space2);
@@ -26,35 +27,35 @@ struct SPIRV_Cross_Output
 
 uint2 id_at(int2 p)
 {
-    bool _33 = p.x < 0;
-    bool _41;
-    if (!_33)
+    bool _38 = p.x < 0;
+    bool _46;
+    if (!_38)
     {
-        _41 = p.y < 0;
+        _46 = p.y < 0;
     }
     else
     {
-        _41 = _33;
+        _46 = _38;
     }
-    bool _55;
-    if (!_41)
+    bool _60;
+    if (!_46)
     {
-        _55 = p.x >= _50_u_size.x;
+        _60 = p.x >= _55_u_size.x;
     }
     else
     {
-        _55 = _41;
+        _60 = _46;
     }
-    bool _64;
-    if (!_55)
+    bool _69;
+    if (!_60)
     {
-        _64 = p.y >= _50_u_size.y;
+        _69 = p.y >= _55_u_size.y;
     }
     else
     {
-        _64 = _55;
+        _69 = _60;
     }
-    if (_64)
+    if (_69)
     {
         return uint2(0u, 0u);
     }
@@ -63,17 +64,23 @@ uint2 id_at(int2 p)
 
 uint shift_id(uint id, int2 o)
 {
-    int _90;
+    int _95;
     if ((id >> uint(31)) != 0u)
     {
-        _90 = -o.x;
+        _95 = -o.x;
     }
     else
     {
-        _90 = o.x;
+        _95 = o.x;
     }
-    int sx = _90;
+    int sx = _95;
     return uint((int(id) + sx) + (o.y * 1024));
+}
+
+float3 unveiled(int2 p)
+{
+    float4 l = u_lit.Load(int3(p, 0));
+    return max(l.xyz - (_55_u_veil.xyz * (1.0f - l.w)), 0.0f.xxx);
 }
 
 float4 orig(uint id)
@@ -101,45 +108,46 @@ void frag_main()
             int2 o = int2(i, j);
             int2 param_1 = p + o;
             uint2 d = id_at(param_1);
-            bool _198 = d.x == 0u;
-            bool _225;
-            if (!_198)
+            bool _228 = d.x == 0u;
+            bool _255;
+            if (!_228)
             {
-                bool _204 = c.y == 1u;
-                bool _210;
-                if (_204)
+                bool _234 = c.y == 1u;
+                bool _240;
+                if (_234)
                 {
-                    _210 = d.y == 1u;
+                    _240 = d.y == 1u;
                 }
                 else
                 {
-                    _210 = _204;
+                    _240 = _234;
                 }
-                bool _223;
-                if (!_210)
+                bool _253;
+                if (!_240)
                 {
                     uint param_2 = c.x;
                     int2 param_3 = o;
-                    _223 = d.x == shift_id(param_2, param_3);
+                    _253 = d.x == shift_id(param_2, param_3);
                 }
                 else
                 {
-                    _223 = _210;
+                    _253 = _240;
                 }
-                _225 = !_223;
+                _255 = !_253;
             }
             else
             {
-                _225 = _198;
+                _255 = _228;
             }
-            if (_225)
+            if (_255)
             {
                 continue;
             }
             float w = exp((-0.3499999940395355224609375f) * float((i * i) + (j * j)));
-            lit += (u_lit.Load(int3(p + o, 0)).xyz * w);
-            uint param_4 = d.x;
-            base += (orig(param_4).xyz * w);
+            int2 param_4 = p + o;
+            lit += (unveiled(param_4) * w);
+            uint param_5 = d.x;
+            base += (orig(param_5).xyz * w);
             n += w;
         }
     }
@@ -151,61 +159,62 @@ void frag_main()
         for (int i_1 = -1; i_1 <= 1; i_1++)
         {
             int2 o_1 = int2(i_1, j_1);
-            int2 param_5 = p + o_1;
-            uint2 d_1 = id_at(param_5);
-            bool _321 = d_1.x == 0u;
-            bool _348;
-            if (!_321)
+            int2 param_6 = p + o_1;
+            uint2 d_1 = id_at(param_6);
+            bool _345 = d_1.x == 0u;
+            bool _372;
+            if (!_345)
             {
-                bool _327 = c.y == 1u;
-                bool _333;
-                if (_327)
+                bool _351 = c.y == 1u;
+                bool _357;
+                if (_351)
                 {
-                    _333 = d_1.y == 1u;
+                    _357 = d_1.y == 1u;
                 }
                 else
                 {
-                    _333 = _327;
+                    _357 = _351;
                 }
-                bool _346;
-                if (!_333)
+                bool _370;
+                if (!_357)
                 {
-                    uint param_6 = c.x;
-                    int2 param_7 = o_1;
-                    _346 = d_1.x == shift_id(param_6, param_7);
+                    uint param_7 = c.x;
+                    int2 param_8 = o_1;
+                    _370 = d_1.x == shift_id(param_7, param_8);
                 }
                 else
                 {
-                    _346 = _333;
+                    _370 = _357;
                 }
-                _348 = !_346;
+                _372 = !_370;
             }
             else
             {
-                _348 = _321;
+                _372 = _345;
             }
-            if (_348)
+            if (_372)
             {
                 continue;
             }
-            uint param_8 = d_1.x;
-            float3 want = orig(param_8).xyz * ratio;
-            float3 e = abs(u_lit.Load(int3(p + o_1, 0)).xyz - want);
-            miss += (max(e.x, max(e.y, e.z)) / (max(want.x, max(want.y, want.z)) + 0.0599999986588954925537109375f));
+            uint param_9 = d_1.x;
+            float3 want = orig(param_9).xyz * ratio;
+            int2 param_10 = p + o_1;
+            float3 e = abs(unveiled(param_10) - want);
+            miss += (max(e.x, max(e.y, e.z)) / ((max(want.x, max(want.y, want.z)) + 0.0599999986588954925537109375f) + (0.300000011920928955078125f * (1.0f - u_lit.Load(int3(p + o_1, 0)).w))));
             m += 1.0f;
         }
     }
-    bool _401 = c.y == 1u;
-    bool _414;
-    if (_401)
+    bool _434 = c.y == 1u;
+    bool _446;
+    if (_434)
     {
-        _414 = ((u_id.Load(int3(p, 0)).y >> uint(16)) & 3u) != 0u;
+        _446 = ((u_id.Load(int3(p, 0)).y >> uint(16)) & 3u) != 0u;
     }
     else
     {
-        _414 = _401;
+        _446 = _434;
     }
-    if (_414)
+    if (_446)
     {
         miss *= 0.699999988079071044921875f;
     }
