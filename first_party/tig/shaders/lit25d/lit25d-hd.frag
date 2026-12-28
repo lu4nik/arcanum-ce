@@ -27,14 +27,18 @@ uint code_at(ivec2 q) {
     return texelFetch(u_gbuf, q, 0).r & 0xFFFFFFu;
 }
 
-// Low-res reference of the HD tile at uv: average over about one game pixel.
-vec3 atlas_lowres(vec2 uv, float layer) {
-    vec2 px = 1.0 / vec2(textureSize(u_atlas, 0).xy);
-    vec3 c = vec3(0.0);
-    for (int j = -1; j <= 2; j++)
-        for (int i = -1; i <= 2; i++)
-            c += texture(u_atlas, vec3(uv + vec2(float(i) - 0.5, float(j) - 0.5) * px, layer)).rgb;
-    return c / 16.0;
+// The atlas layer holds the HD tile in its upper half and the tile's original
+// pixels (alpha 0 outside the diamond) in its lower half.
+vec4 atlas_hd(vec2 uv, float layer) {
+    float h = float(textureSize(u_atlas, 0).y) * 0.5;
+    float v = clamp(uv.y * h, 0.5, h - 0.5) / (2.0 * h);
+    return texture(u_atlas, vec3(uv.x, v, layer));
+}
+vec4 atlas_orig(ivec2 t, float layer) {
+    if (t.x < 0 || t.y < 0 || t.x >= 78 || t.y >= 40) return vec4(0.0);
+    ivec2 sz = textureSize(u_atlas, 0).xy;
+    int k = sz.x / 78;
+    return texelFetch(u_atlas, ivec3(t.x * k + k / 2, sz.y / 2 + t.y * k + k / 2, int(layer)), 0);
 }
 
 void main() {
@@ -64,10 +68,44 @@ void main() {
     vec2 uv = local / vec2(78.0, 40.0);
     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) { frag = up; return; }
 
-    vec4 hd = texture(u_atlas, vec3(uv, layer));
+    vec4 hd = atlas_hd(uv, layer);
     if (hd.a < 0.5) { frag = up; return; }
-    vec3 base = max(atlas_lowres(uv, layer), vec3(0.03));
-    vec3 lit = texture(u_lit, (p1f) / vec2(textureSize(u_lit, 0))).rgb;
-    vec3 ratio = clamp(lit / base, 0.0, 3.0);
-    frag = vec4(clamp(hd.rgb * ratio, 0.0, 1.0), 1.0);
+
+    // Light = what the lighting pass made of the tile's original pixels here,
+    // taken over a few pixels so the old pixel grain does not come back.
+    ivec2 t0 = ivec2(floor(local));
+    vec3 lit = vec3(0.0);
+    vec3 base = vec3(0.0);
+    float n = 0.0;
+    for (int j = -2; j <= 2; j++)
+        for (int i = -2; i <= 2; i++) {
+            ivec2 o = ivec2(i, j);
+            if (code_at(q + o) != code) continue;
+            vec4 b = atlas_orig(t0 + o, layer);
+            if (b.a < 0.5) continue;
+            float w = exp(-0.35 * float(i * i + j * j));
+            lit += w * texelFetch(u_lit, p1 + o, 0).rgb;
+            base += w * b.rgb;
+            n += w;
+        }
+    if (n <= 0.0) { frag = up; return; }
+    vec3 ratio = clamp((lit + 0.004 * n) / (base + 0.004 * n), 0.0, 3.0);
+
+    // Something flat drawn over the floor (a manhole, a rug, the cursor) has no
+    // mark of its own: there the frame does not look like the tile times the
+    // light. Keep the upscaled picture where that is so.
+    float miss = 0.0;
+    float m = 0.0;
+    for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++) {
+            ivec2 o = ivec2(i, j);
+            vec4 b = atlas_orig(t0 + o, layer);
+            if (b.a < 0.5) continue;
+            vec3 want = b.rgb * ratio;
+            vec3 e = abs(texelFetch(u_lit, p1 + o, 0).rgb - want);
+            miss += max(e.r, max(e.g, e.b)) / (max(want.r, max(want.g, want.b)) + 0.06);
+            m += 1.0;
+        }
+    float keep = smoothstep(0.14, 0.28, miss / max(m, 1.0));
+    frag = vec4(mix(clamp(hd.rgb * ratio, 0.0, 1.0), up.rgb, keep), 1.0);
 }

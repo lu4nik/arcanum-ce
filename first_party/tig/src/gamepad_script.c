@@ -146,7 +146,15 @@ static void script_exec(const char* line)
         }
         SDL_SetJoystickVirtualAxis(script_joystick, axis, (Sint16)SDL_clamp(value * 32767.0f, -32768.0f, 32767.0f));
     } else if (strcmp(cmd, "key") == 0) {
-        SDL_Scancode scancode = SDL_GetScancodeFromName(a);
+        // "key Shift+F10": the modifier stays on until the next command.
+        const char* name = a;
+        if (SDL_strncasecmp(name, "Shift+", 6) == 0) {
+            name += 6;
+            SDL_SetModState(SDL_KMOD_LSHIFT);
+        } else {
+            SDL_SetModState(SDL_KMOD_NONE);
+        }
+        SDL_Scancode scancode = SDL_GetScancodeFromName(name);
         tig_kb_set_key(SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, true), scancode, true);
         tig_kb_set_key(SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, true), scancode, false);
         script_resume_ms = now + 60;
