@@ -1744,7 +1744,8 @@ static void lit25d_sprite_seen(tig_art_id_t art_id)
 
 // lit25d_hd/sprites.idx + sprites.dat (made by the upscaler): JPEGs of
 // the game's sprites at 3x, found by a hash of the original frame. The index is
-// "L253", count, then the entries sorted by key.
+// "L253", count, then the entries sorted by key. A pack can come in two files
+// (GitHub takes at most 2 GB each): sprites2.dat goes on where sprites.dat ends.
 typedef struct LitHdEntry {
     uint64_t key;
     uint64_t offset;
@@ -1997,7 +1998,7 @@ static void lit25d_hd_flip(uint8_t* pixels, int w, int h, int size)
     }
 }
 
-static bool lit25d_hd_run(LitHdJob* job, SDL_IOStream* file)
+static bool lit25d_hd_run(LitHdJob* job, SDL_IOStream* file, SDL_IOStream* file2)
 {
     size_t n = (size_t)job->width * (size_t)job->height;
     int w;
@@ -2008,8 +2009,14 @@ static bool lit25d_hd_run(LitHdJob* job, SDL_IOStream* file)
     if (jpeg == NULL) {
         return false;
     }
+    Sint64 offset = (Sint64)job->offset;
+    Sint64 first = file != NULL ? SDL_GetIOSize(file) : 0;
+    if (file2 != NULL && first > 0 && offset >= first) {
+        file = file2;
+        offset -= first;
+    }
     if (file != NULL
-        && SDL_SeekIO(file, (Sint64)job->offset, SDL_IO_SEEK_SET) >= 0
+        && SDL_SeekIO(file, offset, SDL_IO_SEEK_SET) >= 0
         && SDL_ReadIO(file, jpeg, job->size) == job->size) {
         job->hd = stbi_load_from_memory(jpeg, (int)job->size, &w, &h, &channels, 4);
     }
@@ -2053,6 +2060,7 @@ static bool lit25d_hd_run(LitHdJob* job, SDL_IOStream* file)
 static int SDLCALL lit25d_hd_thread(void* data)
 {
     SDL_IOStream* file = SDL_IOFromFile("lit25d_hd/sprites.dat", "rb");
+    SDL_IOStream* file2 = SDL_IOFromFile("lit25d_hd/sprites2.dat", "rb");
     (void)data;
 
     for (;;) {
@@ -2067,7 +2075,7 @@ static int SDLCALL lit25d_hd_thread(void* data)
         }
         SDL_UnlockMutex(lit25d_hd_mutex);
 
-        job->ok = lit25d_hd_run(job, file);
+        job->ok = lit25d_hd_run(job, file, file2);
 
         SDL_LockMutex(lit25d_hd_mutex);
         job->next = lit25d_hd_done;
