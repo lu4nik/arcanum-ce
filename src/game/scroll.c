@@ -21,7 +21,7 @@ static void scroll_speed_changed(void);
 static bool scroll_cursor_art_set(tig_art_id_t art_id);
 
 /**
- * The minimum time (in milliseconds) between scroll updates.
+ * The time (in milliseconds) in which the view moves by one scroll step.
  *
  * 0x59F050
  */
@@ -201,6 +201,58 @@ ScrollSpeed scroll_speed_get(void)
     return scroll_speed;
 }
 
+// Local tweak: the view used to jump a whole step (20 px) every 1000 /
+// ScrollFPS ms, which looks ragged on a fast screen. The same distance is now
+// spread over all frames, by the time passed since the last one. Turns the
+// step into the part due now; returns false while that is less than a pixel.
+static bool scroll_step(int direction, int* dx, int* dy)
+{
+    static Uint64 last_ns;
+    static int last_direction = -1;
+    static int64_t rest_x;
+    static int64_t rest_y;
+
+    Uint64 now = SDL_GetTicksNS();
+    Uint64 passed = now - last_ns;
+    int64_t period = (int64_t)SDL_max(scroll_fps, 1u) * SDL_NS_PER_MS;
+
+    // The keyboard and the mouse may both ask in one frame; the first wins.
+    if (passed < SDL_NS_PER_MS) {
+        return false;
+    }
+    last_ns = now;
+
+    if (passed > 250 * SDL_NS_PER_MS) {
+        // Scrolling has just begun.
+        passed = 16 * SDL_NS_PER_MS;
+        rest_x = 0;
+        rest_y = 0;
+    } else if (passed > 50 * SDL_NS_PER_MS) {
+        passed = 50 * SDL_NS_PER_MS;
+    }
+
+    if (direction != last_direction) {
+        last_direction = direction;
+        rest_x = 0;
+        rest_y = 0;
+    }
+
+    rest_x += *dx * (int64_t)passed;
+    rest_y += *dy * (int64_t)passed;
+
+    // On a diagonal both axes move together, otherwise the cursor would
+    // flicker at the edge of the allowed area.
+    if ((*dx != 0 && rest_x / period == 0) || (*dy != 0 && rest_y / period == 0)) {
+        return false;
+    }
+
+    *dx = (int)(rest_x / period);
+    *dy = (int)(rest_y / period);
+    rest_x %= period;
+    rest_y %= period;
+    return true;
+}
+
 // 0x40E0A0
 void scroll_start(int direction)
 {
@@ -222,17 +274,17 @@ void scroll_start(int direction)
     int64_t viewport_center_loc;
     int rot;
 
-    // In non-editor mode, enforce scroll rate limit.
-    if (!scroll_init_info.editor) {
-        if ((unsigned int)tig_timer_between(scroll_ping_time, gamelib_ping_time) < scroll_fps) {
-            return;
+    // Delegate to custom scroll function if set. It knows only the direction,
+    // so it keeps the scroll rate limit.
+    if (scroll_func != NULL) {
+        if (!scroll_init_info.editor) {
+            if ((unsigned int)tig_timer_between(scroll_ping_time, gamelib_ping_time) < scroll_fps) {
+                return;
+            }
+
+            scroll_ping_time = gamelib_ping_time;
         }
 
-        scroll_ping_time = gamelib_ping_time;
-    }
-
-    // Delegate to custom scroll function if set.
-    if (scroll_func != NULL) {
         scroll_func(direction);
         return;
     }
@@ -277,6 +329,10 @@ void scroll_start(int direction)
     // In editor mode, perform the scroll immediately.
     if (scroll_init_info.editor) {
         scroll_by(dx, dy);
+        return;
+    }
+
+    if (!scroll_step(direction, &dx, &dy)) {
         return;
     }
 
@@ -334,7 +390,7 @@ void scroll_start(int direction)
         switch (direction) {
         case SCROLL_DIRECTION_UP_RIGHT:
             direction = SCROLL_DIRECTION_UP;
-            dx += scroll_speed_x + SCROLL_DIAG_X;
+            dx = 0;
             break;
         case SCROLL_DIRECTION_RIGHT:
         case SCROLL_DIRECTION_LEFT:
@@ -342,15 +398,15 @@ void scroll_start(int direction)
             break;
         case SCROLL_DIRECTION_DOWN_RIGHT:
             direction = SCROLL_DIRECTION_DOWN;
-            dx += scroll_speed_x + SCROLL_DIAG_X;
+            dx = 0;
             break;
         case SCROLL_DIRECTION_DOWN_LEFT:
             direction = SCROLL_DIRECTION_DOWN;
-            dx -= scroll_speed_x + SCROLL_DIAG_X;
+            dx = 0;
             break;
         case SCROLL_DIRECTION_UP_LEFT:
             direction = SCROLL_DIRECTION_UP;
-            dx -= scroll_speed_x + SCROLL_DIAG_X;
+            dx = 0;
             break;
         }
     }
@@ -364,19 +420,19 @@ void scroll_start(int direction)
             break;
         case SCROLL_DIRECTION_UP_RIGHT:
             direction = SCROLL_DIRECTION_RIGHT;
-            dy -= scroll_speed_y + SCROLL_DIAG_Y;
+            dy = 0;
             break;
         case SCROLL_DIRECTION_DOWN_RIGHT:
             direction = SCROLL_DIRECTION_RIGHT;
-            dy += scroll_speed_y + SCROLL_DIAG_Y;
+            dy = 0;
             break;
         case SCROLL_DIRECTION_DOWN_LEFT:
             direction = SCROLL_DIRECTION_LEFT;
-            dy += scroll_speed_y + SCROLL_DIAG_Y;
+            dy = 0;
             break;
         case SCROLL_DIRECTION_UP_LEFT:
             direction = SCROLL_DIRECTION_LEFT;
-            dy -= scroll_speed_y + SCROLL_DIAG_Y;
+            dy = 0;
             break;
         }
     }
