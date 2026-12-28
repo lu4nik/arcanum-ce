@@ -305,6 +305,24 @@ bool land_at(ivec2 q) {
         + texelFetch(u_color, min(sp + ivec2(1, 2), m), 0).rgb + texelFetch(u_color, max(sp - ivec2(1, 2), ivec2(0)), 0).rgb;
     return !painted_water(col);
 }
+// How much of the place around p is water, 0..1: on a shore tile the sprite
+// itself runs from water to land, and a border drawn pixel by pixel would cut
+// the waves and the foam into squares.
+float shore_water(ivec2 p, ivec2 q) {
+    ivec2 m = textureSize(u_color, 0) - 1;
+    float sum = 0.0;
+    for (int k = 0; k < 24; k++) {
+        float r = 2.0 + float(k / 8) * 3.0;
+        float a = float(k) * 0.7853982 + float(k / 8) * 0.39;
+        ivec2 o = ivec2(floor(vec2(cos(a), sin(a) * 0.6) * r + 0.5));
+        uint c = code_at(q + o);
+        if (!water_code(c)) continue;
+        if (((c >> 21) & 1u) != 0u) { sum += 1.0; continue; }
+        vec3 v = texelFetch(u_color, clamp(p + o, ivec2(0), m), 0).rgb;
+        sum += smoothstep(0.88, 0.98, v.g / max(v.r, 0.01)) * (1.0 - smoothstep(0.38, 0.46, dot(v, vec3(0.299, 0.587, 0.114))));
+    }
+    return smoothstep(0.35, 0.85, sum / 24.0);
+}
 vec3 water_fetch(vec2 sp) {
     sp = clamp(sp, vec2(0.0), vec2(textureSize(u_color, 0) - 2));
     ivec2 i0 = ivec2(floor(sp));
@@ -319,22 +337,15 @@ vec3 water_fetch(vec2 sp) {
 // water of the same tile kind), the wave slope adds light and shade, and
 // crests run up to the shore with a little foam; rain rings in the rain.
 vec3 g_foam = vec3(0.0); // light over the water: part of the veil below
-vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
+vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src, float much) {
     vec2 pw = vec2(q) + u_weather.yz;
     vec2 wp = vec2(pw.x, pw.y * 2.0);
     vec2 grad = water_waves(wp);
     float h = g_wave_h;
     // Back to screen space: world y is half as tall on screen.
-    vec2 d = vec2(grad.x, grad.y * 2.0) * 120.0;
-    d = clamp(d, vec2(-2.5), vec2(2.5));
-    ivec2 qs = q + ivec2(floor(d + 0.5));
-    uint cs = code_at(qs);
-    bool whole = ((code >> 21) & 1u) != 0u;
-    if (cs == code || (whole && water_code(cs) && ((cs >> 21) & 1u) != 0u)) {
-        vec3 moved = water_fetch(vec2(p) + d);
-        bool painted = ((texelFetch(u_gbuf, q, 0).r >> 25) & 1u) != 0u;
-        if (whole || (painted ? painted_water(moved) : water_look(moved))) src = moved;
-    }
+    // With HD sprites the last pass moves the water itself (bit 131072).
+    vec2 d = clamp(vec2(grad.x, grad.y * 2.0) * 120.0, vec2(-2.5), vec2(2.5)) * much;
+    if ((u_skip & 131072) == 0 && water_code(code_at(q + ivec2(floor(d + 0.5))))) src = water_fetch(vec2(p) + d);
     float l = dot(src, vec3(0.299, 0.587, 0.114));
     // Slope towards the light (from the upper left) brightens, away darkens.
     // Mostly the ripples catch the light; the long swells only a little.
@@ -342,7 +353,7 @@ vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
     float slope = dot(lit, vec2(-0.55, -0.83)) * 140.0;
     float day = max(u_sun * (1.0 - u_night), 0.25);
     src *= 1.0 + 0.02 * h;
-    src += vec3(0.55, 0.62, 0.68) * clamp(slope, -0.5, 0.8) * 0.05 * day * (0.6 + l);
+    src += vec3(0.55, 0.62, 0.68) * clamp(slope, -0.5, 0.8) * 0.05 * day * (0.6 + l) * much;
 
     // Shore: the distance to land, from a few probes around the pixel.
     if ((u_skip & 128) == 0) {
@@ -369,11 +380,11 @@ vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
             float jit = 3.0 * sin(wp.x * 0.021 + wp.y * 0.013);
             float c = sin((dist + jit) * (TAU / 22.0) + u_time * 1.7 + h * 0.6);
             float crest = smoothstep(0.55, 1.0, c) * near;
-            g_foam += vec3(0.05, 0.06, 0.06) * crest * (0.4 + 0.6 * day);
+            g_foam += vec3(0.05, 0.06, 0.06) * crest * (0.4 + 0.6 * day) * much;
             // Foam only on short bits of a crest, right at the shore.
             float bit = smoothstep(0.55, 0.8, fog_noise((wp + vec2(0.0, u_time * 3.0)) / 32.0, 128.0));
             float foam = smoothstep(0.8, 1.0, c) * (1.0 - smoothstep(4.0, 18.0, dist)) * bit;
-            g_foam += vec3(0.78, 0.82, 0.84) * (0.35 + 0.65 * day) * foam * 0.26;
+            g_foam += vec3(0.78, 0.82, 0.84) * (0.35 + 0.65 * day) * foam * 0.26 * much;
         }
     }
 
@@ -596,16 +607,18 @@ void main() {
 
     // Water: whole water tiles, and the water half of shore tiles (told by
     // its smooth, dark, greenish look).
-    bool water = false;
-    if (cls == 0u && !indoor) {
-        uint wb = (code >> 21) & 3u;
-        float l = dot(src, vec3(0.299, 0.587, 0.114));
-        bool calm = abs(gx) + abs(gy) < 0.035;
-        water = (wb & 1u) != 0u || ((wb & 2u) != 0u && calm && src.g >= src.r * 0.95 && l < 0.42);
-        if (((texelFetch(u_gbuf, q, 0).r >> 25) & 1u) != 0u) water = painted_water(around(p));
+    float much = 0.0;
+    if (cls == 0u && !indoor && water_code(code)) {
+        if (((texelFetch(u_gbuf, q, 0).r >> 25) & 1u) != 0u) {
+            vec3 v = around(p);
+            much = smoothstep(0.0, 0.025, v.b - v.r * u_air.z * 1.25 - 0.012);
+        } else {
+            much = ((code >> 21) & 1u) != 0u ? 1.0 : shore_water(p, q);
+        }
     }
+    bool water = much > 0.01;
     if (water && (u_skip & 64) == 0) {
-        src = water_surface(p, q, code, src);
+        src = water_surface(p, q, code, src, much);
     }
 
     // Rain: wet ground and walls go darker and a little richer.
@@ -663,7 +676,7 @@ void main() {
             }
         }
         // Water hardly scatters lamp light; it mirrors it instead (below).
-        acc += u_lcol[i].rgb * att * ndl * sh * (water ? 0.25 : 1.0);
+        acc += u_lcol[i].rgb * att * ndl * sh * mix(1.0, 0.25, much);
         shade = max(shade, (1.0 - sh) * att * strength);
         // Water mirrors lamps in its own pass below (not limited to the
         // light's radius).

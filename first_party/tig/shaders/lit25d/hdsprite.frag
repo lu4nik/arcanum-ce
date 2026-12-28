@@ -185,17 +185,13 @@ vec2 water_shift(vec2 v) {
     return clamp(vec2(grad.x, grad.y * 2.0) * 120.0, vec2(-2.5), vec2(2.5));
 }
 
-uint water_kind(ivec2 p) {
-    uint bits = ground_at(p) & 3u;
-    return (bits & 1u) != 0u ? 1u : bits;
-}
-vec4 ratio_at(ivec2 p) { // without the mark of moved water
+vec4 ratio_at(ivec2 p) { // without the part of water
     vec4 r = texelFetch(u_ratio, p, 0);
-    if (r.w > 1.5) r.w -= 2.0;
+    r.w -= 2.0 * floor(r.w * 0.5);
     return r;
 }
 // HD water, moved with the waves: `at` in HD pixels.
-vec4 hd_water(vec2 at, uint kind, vec4 still) {
+vec4 hd_water(vec2 at, vec4 still) {
     ivec2 i0 = ivec2(floor(at));
     vec2 f = at - vec2(i0);
     vec4 sum = vec4(0.0);
@@ -204,7 +200,7 @@ vec4 hd_water(vec2 at, uint kind, vec4 still) {
         ivec2 t3 = i0 + ivec2(k & 1, k >> 1);
         if (t3.x < 0 || t3.y < 0) continue;
         ivec2 t = t3 / 3;
-        if (water_kind(t) != kind) continue;
+        if ((ground_at(t) & 3u) == 0u) continue;
         float w = ((k & 1) != 0 ? f.x : 1.0 - f.x) * ((k >> 1) != 0 ? f.y : 1.0 - f.y);
         sum += w * hd(id_at(t).x, t3 - t * 3);
         n += w;
@@ -259,17 +255,16 @@ void main() {
             if (d.x == 0u || !((c.y == 1u && d.y == 1u) || d.x == shift_id(c.x, o))) continue;
             float w = ((k & 1) != 0 ? a.x : 1.0 - a.x) * ((k >> 1) != 0 ? a.y : 1.0 - a.y);
             sum += w * ratio_at(p + o);
-            if (texelFetch(u_ratio, p + o, 0).w > 1.5) moved += w;
+            moved += w * floor(texelFetch(u_ratio, p + o, 0).w * 0.5) / 15.0;
             veil += w * (1.0 - texelFetch(u_lit, p + o, 0).a);
             n += w;
         }
         sum /= n;
         veil /= n;
-        uint kind = water_kind(p);
-        if (kind != 0u && moved > 0.0) {
-            vec2 d = water_shift((vec2(p3) + 0.5) / 3.0 - 0.5 + u_world.xy);
-            if (water_kind(p + ivec2(floor(d + 0.5))) == kind)
-                own = mix(own, hd_water(vec2(p3) + d * 3.0, kind, own), moved / n);
+        moved /= n;
+        if (moved > 0.0) {
+            vec2 d = water_shift((vec2(p3) + 0.5) / 3.0 - 0.5 + u_world.xy) * moved;
+            own = mix(own, hd_water(vec2(p3) + d * 3.0, own), smoothstep(0.0, 0.15, moved));
         }
         own = vec4(mix(up, clamp(own.rgb * sum.rgb + veil * u_veil.rgb, 0.0, 1.0), sum.w), own.a);
     }

@@ -833,6 +833,8 @@ static void lit_fill_uniforms(void)
     u->iparams[1] = lit_mode;
     u->iparams[2] = n | ((n < lit_max_shadowed ? n : lit_max_shadowed) << 8);
     { const char* e = SDL_getenv("ARCANUM_LIT25D_SKIP"); u->iparams[3] = e ? SDL_atoi(e) : 0; }
+    // The HD pass moves the water itself, from a still picture.
+    if (lit_frame.hdid != NULL && tig_hd_wanted() && tig_video_get_smooth() == 3) u->iparams[3] |= 131072;
     u->hd[0] = (float)lit_frame.tile_x;
     u->hd[1] = (float)lit_frame.tile_y;
     u->hd[2] = 3.0f;
@@ -895,7 +897,7 @@ static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id,
     const __m128i anchor_add = _mm_set1_epi16(16002);
     const __m128i low16 = _mm_set1_epi32(0xFFFF);
     const __m128i water = _mm_set1_epi32(3 << 16);
-    const __m128i soft = _mm_set1_epi32(1 << 18);
+    const __m128i soft = _mm_set1_epi32(3 << 18); // soft ground, painted water
     const __m128i top = _mm_set1_epi32((int)0x80000000u);
 
     for (; x + 4 <= n; x += 4) {
@@ -933,7 +935,7 @@ static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id,
         uint32_t order = 0;
         uint32_t cls = (g[x] >> TIG_LIT25D_CLASS_SHIFT) & 15u;
         if (cls == 0) {
-            order = 1 | (((g[x] >> 21) & 3u) << 16) | (((g[x] >> 24) & 1u) << 18);
+            order = 1 | (((g[x] >> 21) & 3u) << 16) | (((g[x] >> 24) & 3u) << 18);
         } else if (cls == TIG_LIT25D_CLASS_ROOF) {
             order = 60000;
         } else if (cls != 15) {
