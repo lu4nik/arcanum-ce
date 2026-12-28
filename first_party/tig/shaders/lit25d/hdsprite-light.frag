@@ -32,8 +32,6 @@ void main() {
 
     vec3 lit = vec3(0.0);
     vec3 base = vec3(0.0);
-    float bb = 0.0;
-    float bl = 0.0;
     float n = 0.0;
     for (int j = -2; j <= 2; j++)
         for (int i = -2; i <= 2; i++) {
@@ -41,25 +39,13 @@ void main() {
             uvec2 d = id_at(p + o);
             if (d.x == 0u || !((c.y == 1u && d.y == 1u) || d.x == shift_id(c.x, o))) continue;
             float w = exp(-0.35 * float(i * i + j * j));
-            vec3 l = texelFetch(u_lit, p + o, 0).rgb;
-            vec3 b = orig(d.x).rgb;
-            lit += w * l;
-            base += w * b;
-            bb += w * dot(b, b);
-            bl += w * dot(b, l);
+            lit += w * texelFetch(u_lit, p + o, 0).rgb;
+            base += w * orig(d.x).rgb;
             n += w;
         }
     vec3 ratio = clamp((lit + 0.004 * n) / (base + 0.004 * n), 0.0, 4.0);
 
-    // A flame's glow or fog lies on the picture as an even veil, which no ratio
-    // describes on dark pixels: fit gain and veil too.
-    float even = dot(ratio, vec3(1.0 / 3.0));
-    float gain = (bl / n - dot(base, lit) / (n * n) + 0.0004 * even) / (bb / n - dot(base, base) / (n * n) + 0.0004);
-    vec3 veil = (lit - gain * base) / n;
-    bool veiled = gain > 0.3 * even && min(veil.r, min(veil.g, veil.b)) > -0.02;
-
     float miss = 0.0;
-    float miss2 = 0.0;
     float m = 0.0;
     for (int j = -1; j <= 1; j++)
         for (int i = -1; i <= 1; i++) {
@@ -67,14 +53,9 @@ void main() {
             uvec2 d = id_at(p + o);
             if (d.x == 0u || !((c.y == 1u && d.y == 1u) || d.x == shift_id(c.x, o))) continue;
             vec3 want = orig(d.x).rgb * ratio;
-            vec3 l = texelFetch(u_lit, p + o, 0).rgb;
-            vec3 e = abs(l - want);
+            vec3 e = abs(texelFetch(u_lit, p + o, 0).rgb - want);
             miss += max(e.r, max(e.g, e.b)) / (max(want.r, max(want.g, want.b)) + 0.06);
-            want = max(orig(d.x).rgb * gain + veil, 0.0);
-            e = abs(l - want);
-            miss2 += max(e.r, max(e.g, e.b)) / (max(want.r, max(want.g, want.b)) + 0.06);
             m += 1.0;
         }
-    if (veiled) miss = min(miss, miss2);
     frag = vec4(ratio, 1.0 - smoothstep(0.16, 0.32, miss / m));
 }

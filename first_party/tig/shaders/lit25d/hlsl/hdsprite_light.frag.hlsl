@@ -92,8 +92,6 @@ void frag_main()
     }
     float3 lit = 0.0f.xxx;
     float3 base = 0.0f.xxx;
-    float bb = 0.0f;
-    float bl = 0.0f;
     float n = 0.0f;
     for (int j = -2; j <= 2; j++)
     {
@@ -102,69 +100,50 @@ void frag_main()
             int2 o = int2(i, j);
             int2 param_1 = p + o;
             uint2 d = id_at(param_1);
-            bool _196 = d.x == 0u;
-            bool _223;
-            if (!_196)
+            bool _194 = d.x == 0u;
+            bool _221;
+            if (!_194)
             {
-                bool _202 = c.y == 1u;
-                bool _208;
-                if (_202)
+                bool _200 = c.y == 1u;
+                bool _206;
+                if (_200)
                 {
-                    _208 = d.y == 1u;
+                    _206 = d.y == 1u;
                 }
                 else
                 {
-                    _208 = _202;
+                    _206 = _200;
                 }
-                bool _221;
-                if (!_208)
+                bool _219;
+                if (!_206)
                 {
                     uint param_2 = c.x;
                     int2 param_3 = o;
-                    _221 = d.x == shift_id(param_2, param_3);
+                    _219 = d.x == shift_id(param_2, param_3);
                 }
                 else
                 {
-                    _221 = _208;
+                    _219 = _206;
                 }
-                _223 = !_221;
+                _221 = !_219;
             }
             else
             {
-                _223 = _196;
+                _221 = _194;
             }
-            if (_223)
+            if (_221)
             {
                 continue;
             }
             float w = exp((-0.3499999940395355224609375f) * float((i * i) + (j * j)));
-            float3 l = u_lit.Load(int3(p + o, 0)).xyz;
+            lit += (u_lit.Load(int3(p + o, 0)).xyz * w);
             uint param_4 = d.x;
-            float3 b = orig(param_4).xyz;
-            lit += (l * w);
-            base += (b * w);
-            bb += (w * dot(b, b));
-            bl += (w * dot(b, l));
+            base += (orig(param_4).xyz * w);
             n += w;
         }
     }
     float3 ratio = clamp((lit + (0.0040000001899898052215576171875f * n).xxx) / (base + (0.0040000001899898052215576171875f * n).xxx), 0.0f.xxx, 4.0f.xxx);
-    float even = dot(ratio, 0.3333333432674407958984375f.xxx);
-    float gain = (((bl / n) - (dot(base, lit) / (n * n))) + (0.00039999998989515006542205810546875f * even)) / (((bb / n) - (dot(base, base) / (n * n))) + 0.00039999998989515006542205810546875f);
-    float3 veil = (lit - (base * gain)) / n.xxx;
-    bool _355 = gain > (0.300000011920928955078125f * even);
-    bool _369;
-    if (_355)
-    {
-        _369 = min(veil.x, min(veil.y, veil.z)) > (-0.0199999995529651641845703125f);
-    }
-    else
-    {
-        _369 = _355;
-    }
-    bool veiled = _369;
     float miss = 0.0f;
-    float miss2 = 0.0f;
     float m = 0.0f;
     for (int j_1 = -1; j_1 <= 1; j_1++)
     {
@@ -173,56 +152,47 @@ void frag_main()
             int2 o_1 = int2(i_1, j_1);
             int2 param_5 = p + o_1;
             uint2 d_1 = id_at(param_5);
-            bool _402 = d_1.x == 0u;
-            bool _429;
-            if (!_402)
+            bool _317 = d_1.x == 0u;
+            bool _344;
+            if (!_317)
             {
-                bool _408 = c.y == 1u;
-                bool _414;
-                if (_408)
+                bool _323 = c.y == 1u;
+                bool _329;
+                if (_323)
                 {
-                    _414 = d_1.y == 1u;
+                    _329 = d_1.y == 1u;
                 }
                 else
                 {
-                    _414 = _408;
+                    _329 = _323;
                 }
-                bool _427;
-                if (!_414)
+                bool _342;
+                if (!_329)
                 {
                     uint param_6 = c.x;
                     int2 param_7 = o_1;
-                    _427 = d_1.x == shift_id(param_6, param_7);
+                    _342 = d_1.x == shift_id(param_6, param_7);
                 }
                 else
                 {
-                    _427 = _414;
+                    _342 = _329;
                 }
-                _429 = !_427;
+                _344 = !_342;
             }
             else
             {
-                _429 = _402;
+                _344 = _317;
             }
-            if (_429)
+            if (_344)
             {
                 continue;
             }
             uint param_8 = d_1.x;
             float3 want = orig(param_8).xyz * ratio;
-            float3 l_1 = u_lit.Load(int3(p + o_1, 0)).xyz;
-            float3 e = abs(l_1 - want);
+            float3 e = abs(u_lit.Load(int3(p + o_1, 0)).xyz - want);
             miss += (max(e.x, max(e.y, e.z)) / (max(want.x, max(want.y, want.z)) + 0.0599999986588954925537109375f));
-            uint param_9 = d_1.x;
-            want = max((orig(param_9).xyz * gain) + veil, 0.0f.xxx);
-            e = abs(l_1 - want);
-            miss2 += (max(e.x, max(e.y, e.z)) / (max(want.x, max(want.y, want.z)) + 0.0599999986588954925537109375f));
             m += 1.0f;
         }
-    }
-    if (veiled)
-    {
-        miss = min(miss, miss2);
     }
     frag = float4(ratio, 1.0f - smoothstep(0.1599999964237213134765625f, 0.319999992847442626953125f, miss / m));
 }
