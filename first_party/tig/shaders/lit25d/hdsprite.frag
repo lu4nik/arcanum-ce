@@ -18,7 +18,7 @@ layout(std140, set = 3, binding = 0) uniform HdUniforms {
     vec4 u_world;  // pixel -> world x, y (mod 4096), z = time
     vec4 u_veil;   // colour of fog and smoke, mean 1; w = lamps
     vec4 u_lamp[16]; // xy = flame (frame), z = strength: the lamps inside the house in view
-    vec4 u_air; // y = how much floats in the open air, z = night, w = mist
+    vec4 u_air; // z = night, w = mist
 };
 layout(location = 0) out vec4 frag;
 
@@ -138,19 +138,7 @@ vec3 dust(vec2 at) {
     return vec3(1.0, 0.92, 0.78) * min(beam, 1.0) * ((0.12 + 0.88 * strand) * sum + haze);
 }
 
-// The open air is not empty either: fine dust and, rarer and nearer, bits of
-// fluff, carried by the wind the trees sway in. No glint and no warm colour.
-vec3 air(vec2 at, float amount) {
-    vec2 v = at + u_world.xy;
-    // It comes in drifts, with clear air between them.
-    vec2 w = v / 128.0 - vec2(u_world.z * 0.10, u_world.z * 0.035);
-    float drifts = smoothstep(0.38, 0.72, noise(w, 32.0));
-    float sum = dust_layer(v, 32.0, 0.40, 33.0, vec2(-13.0, -4.0)) * 0.50 * (0.2 + 0.8 * drifts)
-        + dust_layer(v, 64.0, 0.55, 45.0, vec2(-17.0, -7.0)) * 0.55 * (0.35 + 0.65 * drifts)
-        + dust_layer(v, 256.0, 1.0, 71.0, vec2(-24.0, -9.0)) * 0.42;
-    return mix(vec3(1.0, 0.97, 0.90), vec3(0.72, 0.82, 1.0) * 0.40, u_air.z) * amount * sum * 1.7;
-}
-// And wisps of haze that wander low over the ground, mornings and evenings,
+// Wisps of haze that wander low over the ground, mornings and evenings,
 // now here, now there: thin smoke or mist, a little cooler than the ground.
 vec4 wisps(vec2 at) {
     vec2 v = (at + u_world.xy) * vec2(1.0, 2.0);
@@ -163,6 +151,65 @@ vec4 wisps(vec2 at) {
     float shape = 0.62 * noise(s, 64.0) + 0.26 * noise(s * 2.0 + 7.0, 128.0) + 0.12 * noise(s * 4.0 + 11.0, 256.0);
     float a = smoothstep(0.46, 0.84, where) * smoothstep(0.30, 0.78, shape);
     return vec4(mix(vec3(0.62, 0.65, 0.69), vec3(0.27, 0.33, 0.45), u_air.z), a);
+}
+
+// Where the water of a pixel comes from: the waves of lit25d-light.frag
+// (water_waves, water_surface), number for number. v = place in the world.
+float wave_noise(vec2 p, float period) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    vec2 k = vec2(127.1, 311.7);
+    float a = fract(sin(dot(mod(i, period), k)) * 43758.5453);
+    float b = fract(sin(dot(mod(i + vec2(1.0, 0.0), period), k)) * 43758.5453);
+    float c = fract(sin(dot(mod(i + vec2(0.0, 1.0), period), k)) * 43758.5453);
+    float d = fract(sin(dot(mod(i + vec2(1.0, 1.0), period), k)) * 43758.5453);
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+vec2 water_shift(vec2 v) {
+    const vec4 W[7] = vec4[7](
+        vec4(11.0, 7.0, 0.55, 1.00),
+        vec4(-8.0, 13.0, 0.43, 0.80),
+        vec4(5.0, -17.0, 0.37, 0.55),
+        vec4(37.0, -21.0, 1.30, 0.30),
+        vec4(-29.0, -41.0, 1.70, 0.25),
+        vec4(67.0, 53.0, 2.40, 0.12),
+        vec4(-83.0, 31.0, 2.90, 0.10));
+    vec2 wp = vec2(v.x, v.y * 2.0);
+    vec2 grad = vec2(0.0);
+    float gust = 0.35 + 0.65 * wave_noise((wp + vec2(u_world.z * 9.0, u_world.z * 4.0)) / 256.0, 16.0);
+    for (int i = 0; i < 7; i++) {
+        vec2 k = W[i].xy * (6.2831853 / 4096.0);
+        grad += W[i].w * (i < 3 ? 1.0 : gust) * cos(dot(k, wp) - u_world.z * W[i].z) * k;
+    }
+    return clamp(vec2(grad.x, grad.y * 2.0) * 120.0, vec2(-2.5), vec2(2.5));
+}
+
+uint water_kind(ivec2 p) {
+    uint bits = ground_at(p) & 3u;
+    return (bits & 1u) != 0u ? 1u : bits;
+}
+vec4 ratio_at(ivec2 p) { // without the mark of moved water
+    vec4 r = texelFetch(u_ratio, p, 0);
+    if (r.w > 1.5) r.w -= 2.0;
+    return r;
+}
+// HD water, moved with the waves: `at` in HD pixels.
+vec4 hd_water(vec2 at, uint kind, vec4 still) {
+    ivec2 i0 = ivec2(floor(at));
+    vec2 f = at - vec2(i0);
+    vec4 sum = vec4(0.0);
+    float n = 0.0;
+    for (int k = 0; k < 4; k++) {
+        ivec2 t3 = i0 + ivec2(k & 1, k >> 1);
+        if (t3.x < 0 || t3.y < 0) continue;
+        ivec2 t = t3 / 3;
+        if (water_kind(t) != kind) continue;
+        float w = ((k & 1) != 0 ? f.x : 1.0 - f.x) * ((k >> 1) != 0 ? f.y : 1.0 - f.y);
+        sum += w * hd(id_at(t).x, t3 - t * 3);
+        n += w;
+    }
+    return n > 0.01 ? sum / n : still;
 }
 
 void main() {
@@ -205,17 +252,25 @@ void main() {
         vec4 sum = vec4(0.0);
         float n = 0.0;
         float veil = 0.0;
+        float moved = 0.0;
         for (int k = 0; k < 4; k++) {
             ivec2 o = ivec2((k & 1) * s.x, (k >> 1) * s.y);
             uvec2 d = id_at(p + o);
             if (d.x == 0u || !((c.y == 1u && d.y == 1u) || d.x == shift_id(c.x, o))) continue;
             float w = ((k & 1) != 0 ? a.x : 1.0 - a.x) * ((k >> 1) != 0 ? a.y : 1.0 - a.y);
-            sum += w * texelFetch(u_ratio, p + o, 0);
+            sum += w * ratio_at(p + o);
+            if (texelFetch(u_ratio, p + o, 0).w > 1.5) moved += w;
             veil += w * (1.0 - texelFetch(u_lit, p + o, 0).a);
             n += w;
         }
         sum /= n;
         veil /= n;
+        uint kind = water_kind(p);
+        if (kind != 0u && moved > 0.0) {
+            vec2 d = water_shift((vec2(p3) + 0.5) / 3.0 - 0.5 + u_world.xy);
+            if (water_kind(p + ivec2(floor(d + 0.5))) == kind)
+                own = mix(own, hd_water(vec2(p3) + d * 3.0, kind, own), moved / n);
+        }
         own = vec4(mix(up, clamp(own.rgb * sum.rgb + veil * u_veil.rgb, 0.0, 1.0), sum.w), own.a);
     }
 
@@ -241,7 +296,7 @@ void main() {
             if (!is_front && (own.a > 0.99 || over)) continue;
             vec4 h = hd(here, sub);
             if (h.a <= (is_front ? 0.02 : back.a)) continue;
-            vec4 r = texelFetch(u_ratio, p + o, 0);
+            vec4 r = ratio_at(p + o);
             float v = 1.0 - texelFetch(u_lit, p + o, 0).a;
             h = vec4(clamp(h.rgb * r.rgb + v * u_veil.rgb, 0.0, 1.0), h.a * r.w);
             if (is_front) { front = h; front_order = d.y; } else { back = h; }
@@ -261,7 +316,6 @@ void main() {
         res = mix(res, w.rgb, w.a * u_air.w * (c.y == 1u ? 0.26 : (c.y == 60000u ? 0.08 : 0.17)));
         res += (hash(vec2(p3) + 5.0, 4096.0) - 0.5) / 255.0;
     }
-    if (u_air.y > 0.01) res += air((vec2(p3) + 0.5) / 3.0, u_air.y * ((texelFetch(u_id, p, 0).g >> 31) != 0u ? 0.35 : 1.0));
     // Fire and lamps glow. Even a small flame shows it, a big one does not
     // wash the picture out.
     vec2 at = (vec2(p3) + 0.5) / 3.0;
