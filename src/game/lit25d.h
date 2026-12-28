@@ -21,6 +21,7 @@ void lit25d_hd_mark_floor(const TigArtBlitInfo* blit_info, bool soft);
 void lit25d_blit_faded_roof(const TigArtBlitInfo* blit_info);
 bool lit25d_margin_pass(void);
 void lit25d_emit(const TigArtBlitInfo* blit_info);
+bool lit25d_margin_due(void);
 void lit25d_draw_margin(GameDrawInfo* draw_info);
 void lit25d_tile_seen(tig_art_id_t art_id);
 int lit25d_hd_slot(tig_art_id_t art_id);
