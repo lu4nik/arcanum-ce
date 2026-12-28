@@ -20,6 +20,7 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
+#include <SDL3/SDL_intrin.h> // stb_image.h (SDL's copy) needs it on x86
 #define STBI_ONLY_JPEG
 #define STBI_NO_STDIO
 #define STBI_NO_HDR
