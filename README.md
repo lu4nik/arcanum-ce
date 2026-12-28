@@ -107,7 +107,7 @@ and copy the button chart of a translation back.
 | `AutoSave` | autosave every N real minutes into two rotating slots, `0` off (default `10`) |
 | `SaveSync` | full path of the shared saves folder, `0` off |
 | `Lighting` | `1` 2.5D lighting, `0` off (default) |
-| `Weather` | with the lighting on: `0` off, `1` changing, `2` rain, `3` fog |
+| `Weather` | with the lighting on: `0` off, `1` changing (default), `2` rain, `3` fog |
 | `Backdrop` | `1` wood around the 800×600 screens (default), `0` black |
 | `WheelScroll` | map panning speed for two-finger swipes, `0` off, negative inverts |
 | `Renderer` | `0` OpenGL (default), `1` Metal |
