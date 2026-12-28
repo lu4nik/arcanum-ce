@@ -9,6 +9,7 @@
 #include <unistd.h>
 #endif
 
+#include <tig/hd_sprites.h>
 #include <tig/tig.h>
 
 #include "game/ai.h"
@@ -616,8 +617,14 @@ void main_loop(void)
                         break;
                     case SDL_SCANCODE_F10:
                         if (tig_kb_get_modifier(SDL_KMOD_SHIFT)) {
-                            // Local experiment: save the floor layer for HD tiles.
-                            lit25d_capture_request();
+                            // Local experiment: old picture / HD sprites.
+                            tig_debug_printf("HD sprites: %s\n", tig_hd_toggle() ? "on" : "off");
+                            gamelib_invalidate_rect(NULL);
+                            break;
+                        }
+                        if (tig_kb_get_modifier(SDL_KMOD_CTRL)) {
+                            // Local experiment: smooth movement on/off.
+                            tig_debug_printf("Smooth movement: %s\n", object_slide_toggle() ? "on" : "off");
                             break;
                         }
                         intgame_toggle_interface();

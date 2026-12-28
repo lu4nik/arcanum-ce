@@ -29,6 +29,9 @@ uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd);
 void tig_hd_reset(void);
 bool tig_hd_has_sprites(void);
 
+// Shows the old picture instead, or the HD one again; returns the new state.
+bool tig_hd_toggle(void);
+
 // The frame about to be shown: (texel code, depth order) pairs, w x h, kept
 // until the next call. NULL when there is none. Order 0 = leave alone.
 void tig_hd_set_frame(uint32_t* ids, int w, int h);

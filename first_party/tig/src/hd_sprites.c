@@ -345,11 +345,19 @@ static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline
     SDL_EndGPURenderPass(rp);
 }
 
+static bool hd_enabled = true;
+
+bool tig_hd_toggle(void)
+{
+    hd_enabled = !hd_enabled;
+    return hd_enabled;
+}
+
 SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* up, SDL_GPUTexture* lit, int w, int h)
 {
     TigRect rects[64];
 
-    if (hd_ids == NULL || hd_ids_w != w || hd_ids_h != h || hd_count == 0) {
+    if (!hd_enabled || hd_ids == NULL || hd_ids_w != w || hd_ids_h != h || hd_count == 0) {
         return up;
     }
     if (!hd_init(device) || !hd_targets(w, h)) {

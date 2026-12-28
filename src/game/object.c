@@ -314,6 +314,9 @@ void object_resize(GameResizeInfo* resize_info)
     qword_5E2E60 = object_iso_content_rect.height / 20 / 2 + 2;
 }
 
+// Objects whose drawn position is catching up, see object_slide_moved.
+static int object_slides_cnt;
+
 // 0x43A650
 void object_reset(void)
 {
@@ -329,6 +332,8 @@ void object_reset(void)
     for (index = 0; index < 18; index++) {
         object_type_visibility[index] = true;
     }
+
+    object_slides_cnt = 0;
 }
 
 // 0x43A690
@@ -344,6 +349,165 @@ void object_exit(void)
 
     object_iso_window_handle = TIG_WINDOW_HANDLE_INVALID;
     object_iso_invalidate_rect = NULL;
+}
+
+// Local experiment: smooth movement. The game moves walkers and projectiles
+// once per animation frame (10-20 times a second). Their logical position
+// stays that way; only the drawn one slides from the old place to the new one
+// over the time the previous step took.
+#define SLIDE_MAX 128
+#define SLIDE_LIMIT_X 64
+#define SLIDE_LIMIT_Y 48
+
+typedef struct ObjectSlide {
+    int64_t obj;
+    float from_x; // Offset from the logical position when the step began.
+    float from_y;
+    int dx; // Offset it is drawn with now.
+    int dy;
+    tig_timestamp_t start;
+    int duration;
+} ObjectSlide;
+
+static ObjectSlide object_slides[SLIDE_MAX];
+static bool object_slide_enabled = true;
+
+static ObjectSlide* object_slide_find(int64_t obj)
+{
+    for (int i = 0; i < object_slides_cnt; i++) {
+        if (object_slides[i].obj == obj) {
+            return &(object_slides[i]);
+        }
+    }
+    return NULL;
+}
+
+static void object_slide_offset(int64_t obj, int* dx, int* dy)
+{
+    ObjectSlide* slide = object_slides_cnt != 0 ? object_slide_find(obj) : NULL;
+    *dx = slide != NULL ? slide->dx : 0;
+    *dy = slide != NULL ? slide->dy : 0;
+}
+
+// Called right before the object gets a new position; the caller redraws both
+// places.
+static void object_slide_moved(int64_t obj, int64_t loc, int offset_x, int offset_y)
+{
+    int64_t old_x;
+    int64_t old_y;
+    int64_t new_x;
+    int64_t new_y;
+
+    if (!object_slide_enabled || object_editor) {
+        return;
+    }
+
+    int type = obj_field_int32_get(obj, OBJ_F_TYPE);
+    if (!obj_type_is_critter(type) && type != OBJ_TYPE_PROJECTILE) {
+        return;
+    }
+
+    location_xy(obj_field_int64_get(obj, OBJ_F_LOCATION), &old_x, &old_y);
+    location_xy(loc, &new_x, &new_y);
+    int64_t move_x = old_x + obj_field_int32_get(obj, OBJ_F_OFFSET_X) - new_x - offset_x;
+    int64_t move_y = old_y + obj_field_int32_get(obj, OBJ_F_OFFSET_Y) - new_y - offset_y;
+    if (move_x == 0 && move_y == 0) {
+        // Same place, counted from the next tile.
+        return;
+    }
+
+    ObjectSlide* slide = object_slide_find(obj);
+    if (llabs(move_x) > SLIDE_LIMIT_X || llabs(move_y) > SLIDE_LIMIT_Y) {
+        // A jump, not a step.
+        if (slide != NULL) {
+            *slide = object_slides[--object_slides_cnt];
+        }
+        return;
+    }
+
+    tig_timestamp_t now;
+    tig_timer_now(&now);
+    int duration = 70;
+    if (slide != NULL) {
+        int since = (int)tig_timer_between(slide->start, now);
+        if (since < 250) {
+            // The step and its follow-up correction in the same tick count as
+            // one step.
+            duration = since < 8 ? slide->duration : SDL_clamp(since, 16, 150);
+        }
+    } else {
+        if (object_slides_cnt == SLIDE_MAX) {
+            return;
+        }
+        slide = &(object_slides[object_slides_cnt++]);
+        memset(slide, 0, sizeof(*slide));
+        slide->obj = obj;
+    }
+
+    slide->dx += (int)move_x;
+    slide->dy += (int)move_y;
+    if (abs(slide->dx) > SLIDE_LIMIT_X * 2 || abs(slide->dy) > SLIDE_LIMIT_Y * 2) {
+        *slide = object_slides[--object_slides_cnt];
+        return;
+    }
+    slide->from_x = (float)slide->dx;
+    slide->from_y = (float)slide->dy;
+    slide->start = now;
+    slide->duration = duration;
+}
+
+static void object_slide_ping(void)
+{
+    static int trace = -1;
+    TigRect rect;
+    tig_timestamp_t now;
+
+    if (trace == -1) {
+        trace = SDL_getenv("ARCANUM_SLIDE_TRACE") != NULL;
+    }
+
+    tig_timer_now(&now);
+    for (int i = object_slides_cnt - 1; i >= 0; i--) {
+        ObjectSlide* slide = &(object_slides[i]);
+        if (!obj_handle_is_valid(slide->obj)
+            || (obj_field_int32_get(slide->obj, OBJ_F_FLAGS) & OF_DESTROYED) != 0) {
+            *slide = object_slides[--object_slides_cnt];
+            continue;
+        }
+
+        int since = (int)tig_timer_between(slide->start, now);
+        float left = object_slide_enabled ? 1.0f - (float)since / (float)slide->duration : 0.0f;
+        left = SDL_clamp(left, 0.0f, 1.0f);
+        int dx = (int)SDL_lroundf(slide->from_x * left);
+        int dy = (int)SDL_lroundf(slide->from_y * left);
+        if (dx != slide->dx || dy != slide->dy) {
+            object_get_rect(slide->obj, 0x7, &rect);
+            object_iso_invalidate_rect(&rect);
+            slide->dx = dx;
+            slide->dy = dy;
+            object_get_rect(slide->obj, 0x7, &rect);
+            object_iso_invalidate_rect(&rect);
+        }
+        if (trace && player_is_local_pc_obj(slide->obj)) {
+            int64_t x;
+            int64_t y;
+            location_xy(obj_field_int64_get(slide->obj, OBJ_F_LOCATION), &x, &y);
+            x += obj_field_int32_get(slide->obj, OBJ_F_OFFSET_X);
+            y += obj_field_int32_get(slide->obj, OBJ_F_OFFSET_Y);
+            tig_debug_printf("Slide: %u logical %d %d drawn %d %d dur %d\n",
+                (unsigned int)now, (int)x, (int)y, (int)x + dx, (int)y + dy, slide->duration);
+        }
+        // Kept for a while after it stops, to time the next step.
+        if (since > 300 || !object_slide_enabled) {
+            *slide = object_slides[--object_slides_cnt];
+        }
+    }
+}
+
+bool object_slide_toggle(void)
+{
+    object_slide_enabled = !object_slide_enabled;
+    return object_slide_enabled;
 }
 
 // 0x43A6D0
@@ -394,6 +558,8 @@ void object_ping(tig_timestamp_t timestamp)
     if (object_view_options.type != VIEW_TYPE_ISOMETRIC) {
         return;
     }
+
+    object_slide_ping();
 
     if (!object_dirty) {
         return;
@@ -551,6 +717,8 @@ void object_draw(GameDrawInfo* draw_info)
     int64_t loc;
     int64_t loc_x;
     int64_t loc_y;
+    int slide_x;
+    int slide_y;
     int scale;
     int idx;
     tig_art_id_t art_id;
@@ -608,6 +776,9 @@ void object_draw(GameDrawInfo* draw_info)
                                                 location_xy(loc, &loc_x, &loc_y);
                                                 loc_x += obj_field_int32_get(obj_node->obj, OBJ_F_OFFSET_X);
                                                 loc_y += obj_field_int32_get(obj_node->obj, OBJ_F_OFFSET_Y);
+                                                object_slide_offset(obj_node->obj, &slide_x, &slide_y);
+                                                loc_x += slide_x;
+                                                loc_y += slide_y;
                                                 scale = obj_field_int32_get(obj_node->obj, OBJ_F_BLIT_SCALE);
 
                                                 loc_x += 40;
@@ -2151,6 +2322,11 @@ void object_get_rect(int64_t obj, unsigned int flags, TigRect* rect)
 
     offset_x = obj_field_int32_get(obj, OBJ_F_OFFSET_X);
     offset_y = obj_field_int32_get(obj, OBJ_F_OFFSET_Y);
+    int slide_x;
+    int slide_y;
+    object_slide_offset(obj, &slide_x, &slide_y);
+    offset_x += slide_x;
+    offset_y += slide_y;
     scale = obj_field_int32_get(obj, OBJ_F_BLIT_SCALE);
 
     if (scale != 100) {
@@ -2348,6 +2524,7 @@ void sub_43E770(int64_t obj, int64_t loc, int offset_x, int offset_y)
 
     object_get_rect(obj, 0x7, &obj_rect);
     object_iso_invalidate_rect(&obj_rect);
+    object_slide_moved(obj, loc, offset_x, offset_y);
 
     cur_sector_id = sector_id_from_loc(cur_loc);
     sector_id = sector_id_from_loc(loc);
@@ -4445,8 +4622,10 @@ void sub_4423E0(int64_t obj, int offset_x, int offset_y)
     Sector* sector;
 
     object_get_rect(obj, 0x7, &rect);
+    object_iso_invalidate_rect(&rect);
     loc = obj_field_int64_get(obj, OBJ_F_LOCATION);
     flags = obj_field_int32_get(obj, OBJ_F_FLAGS);
+    object_slide_moved(obj, loc, offset_x, offset_y);
 
     if ((flags & OF_TEXT) != 0) {
         tb_notify_moved(obj, loc, offset_x, offset_y);
@@ -5082,6 +5261,12 @@ bool sub_443880(TigRect* rect, tig_art_id_t art_id)
 
     x += obj_field_int32_get(object_hover_obj, OBJ_F_OFFSET_X);
     y += obj_field_int32_get(object_hover_obj, OBJ_F_OFFSET_Y);
+
+    int slide_x;
+    int slide_y;
+    object_slide_offset(object_hover_obj, &slide_x, &slide_y);
+    x += slide_x;
+    y += slide_y;
 
     x += art_frame_data.offset_x - art_frame_data.hot_x;
     y += art_frame_data.offset_y - art_frame_data.hot_y;
