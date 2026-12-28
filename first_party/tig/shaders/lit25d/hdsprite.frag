@@ -220,6 +220,17 @@ float height_at(ivec2 t3, ivec2 p, uint id) {
     vec4 c = hd(shift_id(id, t - p), t3 - t * 3);
     return c.a > 0.9 ? sqrt(dot(c.rgb, vec3(0.299, 0.587, 0.114))) : -1.0;
 }
+// Fine grain of stone, plaster and brick, -1..1: enlarged pictures come out
+// smooth as clay. It belongs to the sprite's own pixel, so it does not swim
+// when the view moves.
+const float GRAIN = 1.0;
+float grain_at(uint id, ivec2 sub) {
+    int hx = (id >> 31) != 0u ? 2 - sub.x : sub.x;
+    vec2 v = vec2(float(int(id & 1023u) * 3 + hx), float(int((id >> 10) & 1023u) * 3 + sub.y));
+    float fine = hash(v, 4096.0) + hash(v + vec2(1.0, 0.0), 4096.0) + hash(v + vec2(0.0, 1.0), 4096.0) - 1.5;
+    float coarse = noise(v / 2.6 + 37.0, 4096.0) - 0.5;
+    return fine * 0.62 + coarse * 1.1;
+}
 // The stones of a wall in the light of lamps: the side that faces a lamp is
 // brighter, the other one darker. The light pass sees a wall as one flat
 // board, and its light is spread over several pixels. Factor of the light.
@@ -248,6 +259,7 @@ float wall_relief(ivec2 p3, uint id, float foot) {
     vec2 g = vec2(0.0);
     float around = 0.0;
     float n = 0.0;
+    float rough = 0.0;
     for (int k = 0; k < 6; k++) {
         float a = float(k) * 1.0471976 + (k < 3 ? 0.0 : 0.5235988);
         vec2 o = vec2(cos(a), sin(a));
@@ -257,16 +269,21 @@ float wall_relief(ivec2 p3, uint id, float foot) {
         if (h < 0.0 || l < 0.0) continue;
         g += o * (h - l) * (k < 3 ? 0.4 : 0.5);
         around += h + l;
+        rough += abs(h - mid) + abs(l - mid);
         n += 2.0;
     }
     around = n > 0.0 ? around / n : mid;
     // Dark stone has as much relief as pale stone.
     float even = 1.0 / (around + 0.12);
+    // Stronger where the wall is rough. Never none: the smoothest stones are
+    // the ones that look like clay.
+    rough = n > 0.0 ? rough / n * even : 0.0;
+    float grain = 1.0 + GRAIN * grain_at(id, p3 - p * 3) * clamp(rough * 2.5, 0.16, 0.34);
     // Uphill towards the lamp is a side that looks away from it.
     float s = -dot(g, pull) * even * 10.0;
     // Less light gets into a joint, lamp or no lamp.
     float deep = clamp((around - mid) * even * 1.2, 0.0, 0.25);
-    return (1.0 + 0.7 * s / (1.0 + abs(s))) * (1.0 - deep);
+    return (1.0 + 0.7 * s / (1.0 + abs(s))) * (1.0 - deep) * grain;
 }
 
 void main() {
