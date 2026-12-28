@@ -1307,6 +1307,12 @@ void lit25d_blit_floor(const TigArtBlitInfo* blit_info, bool indoor, int slot, i
     if ((water & 4) != 0) {
         code |= TIG_LIT25D_NATURAL;
     }
+    if ((water & 8) != 0) {
+        code |= TIG_LIT25D_SOFT;
+    }
+    if ((water & 16) != 0) {
+        code |= TIG_LIT25D_PAINTED;
+    }
     if (code == 0) {
         return;
     }

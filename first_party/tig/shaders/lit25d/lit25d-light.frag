@@ -212,13 +212,13 @@ float fog_wisps(vec2 pw, float t) {
     float swell = fog_noise(pw / 256.0 + vec2(t * 0.012, 0.0), 16.0) - 0.5;
     float curl = fog_noise((pw + vec2(t * 5.0, 0.0)) / 64.0, 64.0) - 0.5;
     float y = pw.y + 70.0 * swell + 16.0 * curl;
-    float a = fog_noise2(vec2((pw.x + t * 13.0) / 256.0, y / 32.0), vec2(16.0, 128.0));
-    float b = fog_noise2(vec2((pw.x + t * 7.0) / 128.0, y / 16.0 + 40.0), vec2(32.0, 256.0));
-    float c = fog_noise2(vec2((pw.x - t * 4.0) / 512.0, y / 64.0 + 9.0), vec2(8.0, 64.0));
-    float r = 1.0 - abs(2.0 * a - 1.0);
-    r = smoothstep(0.35, 1.0, r) * (0.55 + 0.45 * b);
-    float veil = smoothstep(0.35, 0.8, 0.6 * c + 0.4 * b);
-    return clamp(r * smoothstep(0.2, 0.65, c) + 0.45 * veil, 0.0, 1.0);
+    // Broad soft streaks of two sizes over a thin veil; no ridges, they read
+    // as hard-edged ribbons.
+    float a = fog_noise2(vec2((pw.x + t * 11.0) / 256.0, y / 64.0), vec2(16.0, 64.0));
+    float b = fog_noise2(vec2((pw.x + t * 6.0) / 128.0, y / 32.0 + 40.0), vec2(32.0, 128.0));
+    float c = fog_noise2(vec2((pw.x - t * 4.0) / 512.0, y / 128.0 + 9.0), vec2(8.0, 32.0));
+    float n = 0.45 * a + 0.25 * b + 0.30 * c;
+    return smoothstep(0.22, 0.85, n);
 }
 
 // Moving water. The view's world offset comes mod 4096, so every wave has a
@@ -267,6 +267,10 @@ bool water_look(vec3 c) {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     return c.g >= c.r * 0.95 && l < 0.42;
 }
+// The same on a facade, where the rest (hull, pier) can be grey: blue only.
+bool painted_water(vec3 c) {
+    return c.b > c.r * 1.4 && c.g > c.r * 1.15;
+}
 bool water_code(uint c) {
     return c != NONE && cls_of(c) == 0u && ((c >> 20) & 1u) == 0u && ((c >> 21) & 3u) != 0u;
 }
@@ -281,7 +285,13 @@ bool land_at(ivec2 q) {
     uint wb = (c >> 21) & 3u;
     if ((wb & 1u) != 0u) return false;
     if (wb == 0u) return true;
-    return !water_look(texelFetch(u_color, q + u_rect.xy, 0).rgb);
+    ivec2 m = textureSize(u_color, 0) - 1;
+    vec3 col = texelFetch(u_color, sp, 0).rgb;
+    if (((texelFetch(u_gbuf, q, 0).r >> 25) & 1u) == 0u) return !water_look(col);
+    // Averaged: painted water has dark specks, which are not land.
+    col += texelFetch(u_color, min(sp + ivec2(2, 0), m), 0).rgb + texelFetch(u_color, max(sp - ivec2(2, 0), ivec2(0)), 0).rgb
+        + texelFetch(u_color, min(sp + ivec2(1, 2), m), 0).rgb + texelFetch(u_color, max(sp - ivec2(1, 2), ivec2(0)), 0).rgb;
+    return col.b < col.r * 1.2;
 }
 vec3 water_fetch(vec2 sp) {
     sp = clamp(sp, vec2(0.0), vec2(textureSize(u_color, 0) - 2));
@@ -296,6 +306,7 @@ vec3 water_fetch(vec2 sp) {
 // The painted water, moved: samples shift with the waves (only from other
 // water of the same tile kind), the wave slope adds light and shade, and
 // crests run up to the shore with a little foam; rain rings in the rain.
+vec3 g_foam = vec3(0.0); // light over the water: part of the veil below
 vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
     vec2 pw = vec2(q) + u_weather.yz;
     vec2 wp = vec2(pw.x, pw.y * 2.0);
@@ -322,26 +333,34 @@ vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src) {
 
     // Shore: the distance to land, from a few probes around the pixel.
     if ((u_skip & 128) == 0) {
-        float dist = 60.0;
-        const float R[4] = float[4](7.0, 15.0, 27.0, 42.0);
-        for (int r = 0; r < 4 && dist > 59.0; r++) {
+        // How much land there is around, seen from a slightly wandering
+        // place: a soft distance, so that the foam does not trace the tiles.
+        const float R[4] = float[4](6.0, 14.0, 25.0, 40.0);
+        const float K[4] = float[4](4.0, 3.0, 2.0, 1.0);
+        vec2 wander = vec2(fog_noise(wp / 32.0 + 5.0, 128.0), fog_noise(wp / 32.0 + 71.0, 128.0)) - 0.5;
+        wander += 0.5 * (vec2(fog_noise(wp / 16.0 + 23.0, 256.0), fog_noise(wp / 16.0 + 97.0, 256.0)) - 0.5);
+        ivec2 qw = q + ivec2(floor(wander * vec2(18.0, 9.0) + 0.5));
+        float land = 0.0;
+        for (int r = 0; r < 4; r++) {
             for (int k = 0; k < 8; k++) {
                 float a = float(k) * 0.7853982 + float(r) * 0.39;
                 ivec2 o = ivec2(floor(vec2(cos(a), sin(a) * 0.5) * R[r] + 0.5));
-                if (land_at(q + o)) { dist = R[r]; break; }
+                if (land_at(qw + o)) land += K[r];
             }
         }
+        land = max(land - 2.0, 0.0);
+        float dist = land > 0.0 ? mix(46.0, 2.0, smoothstep(0.0, 1.0, sqrt(land / 42.0))) : 60.0;
         if (dist < 59.0) {
             float near = 1.0 - smoothstep(10.0, 50.0, dist);
             // Phase grows with the distance, so crests travel to the shore.
             float jit = 3.0 * sin(wp.x * 0.021 + wp.y * 0.013);
             float c = sin((dist + jit) * (TAU / 22.0) + u_time * 1.7 + h * 0.6);
             float crest = smoothstep(0.55, 1.0, c) * near;
-            src += vec3(0.05, 0.06, 0.06) * crest * (0.4 + 0.6 * day);
+            g_foam += vec3(0.05, 0.06, 0.06) * crest * (0.4 + 0.6 * day);
             // Foam only on short bits of a crest, right at the shore.
             float bit = smoothstep(0.55, 0.8, fog_noise((wp + vec2(0.0, u_time * 3.0)) / 32.0, 128.0));
             float foam = smoothstep(0.8, 1.0, c) * (1.0 - smoothstep(4.0, 18.0, dist)) * bit;
-            src = mix(src, vec3(0.78, 0.82, 0.84) * (0.35 + 0.65 * day), foam * 0.18);
+            g_foam += vec3(0.78, 0.82, 0.84) * (0.35 + 0.65 * day) * foam * 0.26;
         }
     }
 
@@ -550,6 +569,7 @@ void main() {
         float l = dot(src, vec3(0.299, 0.587, 0.114));
         bool calm = abs(gx) + abs(gy) < 0.035;
         water = (wb & 1u) != 0u || ((wb & 2u) != 0u && calm && src.g >= src.r * 0.95 && l < 0.42);
+        if (((texelFetch(u_gbuf, q, 0).r >> 25) & 1u) != 0u) water = painted_water(src);
     }
     if (water && (u_skip & 64) == 0) {
         src = water_surface(p, q, code, src);
@@ -741,18 +761,19 @@ void main() {
     bool fog_here = (!indoor || cls == 1u || cls == 3u || cls == 4u) && !revealed;
     // How bright the veil (fog, smoke) is that lies over the scene: goes out
     // in alpha, so that the HD pass can take it off and lay it back.
-    vec3 veil = vec3(0.0);
+    vec3 veil = g_foam;
+    outc += g_foam;
     if (u_fog > 0.0 && fog_here) {
         vec2 pw = vec2(q) + u_weather.yz;
         // On what stands in it the wisp is the one at its foot, so it wraps
         // around things instead of being printed on them.
-        float bank = 0.06 + 0.94 * fog_wisps(vec2(pw.x, pw.y + 0.6 * max(w.z, 0.0)), u_time);
+        float bank = 0.10 + 0.90 * fog_wisps(vec2(pw.x, pw.y + 0.6 * max(w.z, 0.0)), u_time);
         float low = exp(-max(w.z, 0.0) / 55.0);
-        float amount = clamp(u_fog * (0.04 + 0.74 * bank * low), 0.0, 0.8);
+        float amount = clamp(u_fog * (0.05 + 0.62 * bank * low), 0.0, 0.8);
         vec3 fogc = vec3(0.60, 0.64, 0.68) * mix(1.0, 0.36, u_night) * u_grade.xyz;
         fogc += acc * 0.30 / (1.0 + dot(acc, vec3(0.333)) * 0.5);
         outc = mix(outc, fogc, amount);
-        veil = fogc * amount;
+        veil = mix(veil, fogc, amount);
     }
     // Smoke veils what is behind it, lit by the scene's ambient light.
     if (smoke > 0.0) {

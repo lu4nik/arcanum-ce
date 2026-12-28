@@ -36,7 +36,7 @@ bool solid(uint id) {
     return (int(hd(id, ivec2(1)).a * 255.0 + 0.5) & 1) != 0;
 }
 
-// Bits: 1 = water, 2 = shore, 4 = natural ground.
+// Bits: 1 = water, 2 = shore, 4 = soft ground (no straight edges).
 uint ground_at(ivec2 p) {
     if (p.x < 0 || p.y < 0 || p.x >= u_size.x || p.y >= u_size.y) return 0u;
     uvec2 d = texelFetch(u_id, p, 0).rg;

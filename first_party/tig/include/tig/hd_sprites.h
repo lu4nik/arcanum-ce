@@ -39,7 +39,7 @@ bool tig_hd_toggle(void);
 
 // The frame about to be shown: (texel code, depth order) pairs, w x h, kept
 // until the next call. NULL when there is none. Order 0 = leave alone, 1 = floor
-// (then bits 16-18 tell water, a shore, natural ground). `world` = what to add
+// (then bits 16-18 tell water, a shore, soft ground). `world` = what to add
 // to a pixel to get its place in the world, and the time; then 4 more: the colour
 // of the veil (fog, smoke) whose brightness is 1 - alpha of the lit frame.
 void tig_hd_set_frame(uint32_t* ids, int w, int h, const float* world);

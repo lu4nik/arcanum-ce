@@ -41,6 +41,10 @@ extern "C" {
 #define TIG_LIT25D_WATER_EDGE (1u << 22)
 // Floor codes: natural ground (grass, dirt), dull when wet.
 #define TIG_LIT25D_NATURAL (1u << 23)
+// Floor codes: ground without straight edges; HD bends and blends its tiles.
+#define TIG_LIT25D_SOFT (1u << 24)
+// Floor codes: a facade (ship, bridge pier) with water painted around it.
+#define TIG_LIT25D_PAINTED (1u << 25)
 
 typedef struct TigLit25dLight {
     float x; // window coords of the light's ground point

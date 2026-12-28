@@ -754,7 +754,7 @@ static void lit_snapshot(int slot, int w, int h)
             if (gx >= 0 && gx < lit_frame.width) {
                 uint32_t cls = (g[gx] >> TIG_LIT25D_CLASS_SHIFT) & 15u;
                 if (cls == 0) {
-                    order = 1 | (((g[gx] >> 21) & 7u) << 16);
+                    order = 1 | (((g[gx] >> 21) & 3u) << 16) | (((g[gx] >> 24) & 1u) << 18);
                 } else if (cls == TIG_LIT25D_CLASS_ROOF) {
                     order = 60000;
                 } else if (cls != 15) {

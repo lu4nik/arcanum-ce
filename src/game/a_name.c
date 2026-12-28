@@ -1963,14 +1963,40 @@ bool load_roof_data(void)
     return true;
 }
 
+// Local experiment (lit25d): facades with water painted around them (ships,
+// bridge piers), told by their file name.
+static bool a_name_facade_has_water(tig_art_id_t aid)
+{
+    static const char* names[] = { "ship1", "ship2", "sunkship", "tarantbridge", "vendibridge", "sh_bridge", "moutaintowater" };
+    int num = tig_art_facade_id_num_get(aid);
+
+    if (num < 0 || num >= num_facade_names || facade_names[num] == NULL) {
+        return false;
+    }
+    for (size_t i = 0; i < SDL_arraysize(names); i++) {
+        if (SDL_strncasecmp(facade_names[num], names[i], SDL_strlen(names[i])) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Local experiment (lit25d): which of a tile's two terrains are water
-// (bits 0, 1), and bit 2 if the tile is natural ground (grass, dirt). Edge
+// (bits 0, 1), bit 2 if its first terrain is natural ground (grass, dirt),
+// bit 3 if both are: no straight edges, bit 4 for a facade with some
+// water painted on it. Edge
 // tiles blend two terrains; the flags of each come from its own name list.
 int a_name_tile_water_parts(tig_art_id_t aid)
 {
     int parts = 0;
+    bool soft = true;
 
-    if (aid == TIG_ART_ID_INVALID) {
+    // Facades (house fronts) are laid like tiles, but their ids tell nothing
+    // about ground.
+    if (aid != TIG_ART_ID_INVALID && tig_art_type(aid) == TIG_ART_TYPE_FACADE) {
+        return a_name_facade_has_water(aid) ? 16 | 2 : 0;
+    }
+    if (aid == TIG_ART_ID_INVALID || tig_art_type(aid) != TIG_ART_TYPE_TILE) {
         return 0;
     }
 
@@ -1990,10 +2016,20 @@ int a_name_tile_water_parts(tig_art_id_t aid)
         if (sound == TILE_SOUND_WATER) {
             parts |= 1 << k;
         }
+        // Paving, kerbs, canal banks and planks are straight.
+        uint8_t* flags = type
+            ? (flips[k] ? outdoor_flippable_tile_flags : outdoor_non_flippable_tile_flags)
+            : (flips[k] ? indoor_flippable_tile_flags : indoor_non_flippable_tile_flags);
+        if ((flags[nums[k]] & TF_NATURAL) == 0) {
+            soft = false;
+        }
     }
 
     if (a_name_tile_is_natural(aid)) {
         parts |= 4;
+    }
+    if (soft) {
+        parts |= 8;
     }
 
     return parts;
