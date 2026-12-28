@@ -808,10 +808,12 @@ static void lit_snapshot(int slot, int w, int h)
     int lamps = 0;
     static int no_dust = -1;
     static int no_glow = -1;
+    static int no_air = -1;
     if (no_dust < 0) {
         const char* e = SDL_getenv("ARCANUM_LIT25D_SKIP");
         no_dust = e != NULL && (SDL_atoi(e) & 16384) != 0;
         no_glow = e != NULL && (SDL_atoi(e) & 32768) != 0;
+        no_air = e != NULL && (SDL_atoi(e) & 65536) != 0;
     }
     for (int i = 0; i < lit_frame.num_lights && lamps < TIG_HD_MAX_LAMPS && !no_dust; i++) {
         const TigLit25dLight* l = &lit_frame.lights[i];
@@ -854,6 +856,10 @@ static void lit_snapshot(int slot, int w, int h)
         flames++;
     }
     lit_snap_world[slot][TIG_HD_FLAMES_AT] = (float)flames;
+    // What floats in the air (ARCANUM_LIT25D_SKIP bit 65536 off): rain washes
+    // it out, fog hides it.
+    lit_snap_world[slot][TIG_HD_FLAMES_AT + 1] = no_air ? 0.0f : (1.0f - SDL_min(lit_frame.wet * 1.5f, 1.0f)) * (1.0f - 0.7f * lit_frame.fog);
+    lit_snap_world[slot][TIG_HD_FLAMES_AT + 2] = lit_frame.night;
 
     if (lit_snap_size[slot] != need) {
         SDL_free(lit_snap[slot]);

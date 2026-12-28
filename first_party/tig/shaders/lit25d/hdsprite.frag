@@ -18,6 +18,7 @@ layout(std140, set = 3, binding = 0) uniform HdUniforms {
     vec4 u_world;  // pixel -> world x, y (mod 4096), z = time
     vec4 u_veil;   // colour of fog and smoke, mean 1; w = lamps
     vec4 u_lamp[16]; // xy = flame (frame), z = strength: the lamps inside the house in view
+    vec4 u_air; // y = how much floats in the open air, z = night
 };
 layout(location = 0) out vec4 frag;
 
@@ -137,6 +138,33 @@ vec3 dust(vec2 at) {
     return vec3(1.0, 0.92, 0.78) * min(beam, 1.0) * ((0.12 + 0.88 * strand) * sum + haze);
 }
 
+// The open air is not empty either: fine dust and, rarer and nearer, bits of
+// fluff, carried by the wind the trees sway in. No glint and no warm colour.
+vec3 air(vec2 at, float amount) {
+    vec2 v = at + u_world.xy;
+    // It comes in drifts, with clear air between them.
+    vec2 w = v / 128.0 - vec2(u_world.z * 0.10, u_world.z * 0.035);
+    float drifts = smoothstep(0.38, 0.72, noise(w, 32.0));
+    float sum = dust_layer(v, 32.0, 0.40, 33.0, vec2(-13.0, -4.0)) * 0.50 * (0.2 + 0.8 * drifts)
+        + dust_layer(v, 64.0, 0.55, 45.0, vec2(-17.0, -7.0)) * 0.55 * (0.35 + 0.65 * drifts)
+        + dust_layer(v, 256.0, 1.0, 71.0, vec2(-24.0, -9.0)) * 0.42;
+    return mix(vec3(1.0, 0.97, 0.90), vec3(0.72, 0.82, 1.0) * 0.40, u_air.z) * amount * sum * 1.7;
+}
+// And wisps of haze that wander low over the ground whatever the weather,
+// now here, now there: thin smoke or mist, a little cooler than the ground.
+vec4 wisps(vec2 at) {
+    vec2 v = (at + u_world.xy) * vec2(1.0, 2.0);
+    float t = u_world.z;
+    vec2 warp = vec2(noise(v / 128.0 + vec2(t * 0.02, 3.0), 32.0), noise(v / 128.0 + vec2(19.0, -t * 0.017), 32.0)) - 0.5;
+    // Where they lie, and the torn shape of each.
+    float where = noise(v / 256.0 - vec2(t * 0.022, t * 0.008) + warp * 0.7, 16.0);
+    where += 0.16 * sin(t * 0.09 + 6.3 * noise(v / 512.0 + 5.0, 8.0) * 2.0);
+    vec2 s = v / 64.0 - vec2(t * 0.14, t * 0.05) + warp * 2.2;
+    float shape = 0.62 * noise(s, 64.0) + 0.26 * noise(s * 2.0 + 7.0, 128.0) + 0.12 * noise(s * 4.0 + 11.0, 256.0);
+    float a = smoothstep(0.42, 0.80, where) * smoothstep(0.30, 0.78, shape);
+    return vec4(mix(vec3(0.62, 0.65, 0.69), vec3(0.27, 0.33, 0.45), u_air.z), a);
+}
+
 void main() {
     ivec2 p3 = ivec2(gl_FragCoord.xy);
     ivec2 p = p3 / 3;
@@ -227,6 +255,13 @@ void main() {
     res = mix(res, front.rgb, front.a);
     // Rooms only (top bit, lit_snapshot).
     if (u_veil.w > 0.0 && (texelFetch(u_id, p, 0).g >> 31) != 0u) res += dust((vec2(p3) + 0.5) / 3.0);
+    if (u_air.y > 0.01 && (texelFetch(u_id, p, 0).g >> 31) == 0u) {
+        // Thickest on the ground; people and walls stand out of it.
+        vec4 w = wisps((vec2(p3) + 0.5) / 3.0);
+        res = mix(res, w.rgb, w.a * u_air.y * (c.y == 1u ? 0.34 : (c.y == 60000u ? 0.10 : 0.22)));
+        res += (hash(vec2(p3) + 5.0, 4096.0) - 0.5) / 255.0;
+    }
+    if (u_air.y > 0.01) res += air((vec2(p3) + 0.5) / 3.0, u_air.y * ((texelFetch(u_id, p, 0).g >> 31) != 0u ? 0.35 : 1.0));
     // Fire and lamps glow. Even a small flame shows it, a big one does not
     // wash the picture out.
     vec2 at = (vec2(p3) + 0.5) / 3.0;
