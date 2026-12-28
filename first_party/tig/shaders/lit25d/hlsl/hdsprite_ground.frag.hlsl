@@ -1,8 +1,8 @@
 cbuffer HdUniforms : register(b0, space3)
 {
-    int4 _51_u_size : packoffset(c0);
-    float4 _51_u_world : packoffset(c1);
-    float4 _51_u_veil : packoffset(c2);
+    int4 _45_u_size : packoffset(c0);
+    float4 _45_u_world : packoffset(c1);
+    float4 _45_u_veil : packoffset(c2);
 };
 
 Texture2D<uint4> u_id : register(t0, space2);
@@ -23,79 +23,55 @@ struct SPIRV_Cross_Output
     float4 frag : SV_Target0;
 };
 
-uint2 id_at(int2 p)
+uint id_at(int2 p)
 {
-    bool _32 = p.x < 0;
-    bool _40;
-    if (!_32)
+    bool _26 = p.x < 0;
+    bool _34;
+    if (!_26)
     {
-        _40 = p.y < 0;
+        _34 = p.y < 0;
     }
     else
     {
-        _40 = _32;
+        _34 = _26;
     }
-    bool _56;
-    if (!_40)
+    bool _50;
+    if (!_34)
     {
-        _56 = p.x >= _51_u_size.x;
+        _50 = p.x >= _45_u_size.x;
     }
     else
     {
-        _56 = _40;
+        _50 = _34;
     }
-    bool _65;
-    if (!_56)
+    bool _59;
+    if (!_50)
     {
-        _65 = p.y >= _51_u_size.y;
+        _59 = p.y >= _45_u_size.y;
     }
     else
     {
-        _65 = _56;
+        _59 = _50;
     }
-    if (_65)
+    if (_59)
     {
-        return uint2(0u, 0u);
+        return 0u;
     }
-    return u_id.Load(int3(p, 0)).xy;
-}
-
-bool ground(uint2 d)
-{
-    bool _84 = d.x != 0u;
-    bool _92;
-    if (_84)
-    {
-        _92 = (d.y & 65535u) == 1u;
-    }
-    else
-    {
-        _92 = _84;
-    }
-    bool _102;
-    if (_92)
-    {
-        _102 = ((d.y >> uint(16)) & 4u) != 0u;
-    }
-    else
-    {
-        _102 = _92;
-    }
-    return _102;
+    return u_id.Load(int3(p, 0)).x;
 }
 
 uint shift_id(uint id, int2 o)
 {
-    int _110;
+    int _80;
     if ((id >> uint(31)) != 0u)
     {
-        _110 = -o.x;
+        _80 = -o.x;
     }
     else
     {
-        _110 = o.x;
+        _80 = o.x;
     }
-    int sx = _110;
+    int sx = _80;
     return uint((int(id) + sx) + (o.y * 1024));
 }
 
@@ -103,9 +79,8 @@ void frag_main()
 {
     int2 p = int2(gl_FragCoord.xy);
     int2 param = p;
-    uint2 c = id_at(param);
-    uint2 param_1 = c;
-    if (!ground(param_1))
+    uint c = id_at(param);
+    if (c == 0u)
     {
         frag = 0.0f.xxxx;
         return;
@@ -116,37 +91,36 @@ void frag_main()
         for (int i = -4; i <= 4; i++)
         {
             int2 o = int2(i * 3, j * 2);
-            int2 param_2 = p + o;
-            uint2 d = id_at(param_2);
-            uint2 param_3 = d;
-            bool _192 = !ground(param_3);
-            bool _215;
-            if (!_192)
+            int2 param_1 = p + o;
+            uint d = id_at(param_1);
+            bool _158 = d == 0u;
+            bool _179;
+            if (!_158)
             {
-                bool _202 = _51_u_world.w < 0.5f;
-                bool _214;
-                if (_202)
+                bool _168 = _45_u_world.w < 0.5f;
+                bool _178;
+                if (_168)
                 {
-                    uint param_4 = c.x;
-                    int2 param_5 = o;
-                    _214 = d.x != shift_id(param_4, param_5);
+                    uint param_2 = c;
+                    int2 param_3 = o;
+                    _178 = d != shift_id(param_2, param_3);
                 }
                 else
                 {
-                    _214 = _202;
+                    _178 = _168;
                 }
-                _215 = _214;
+                _179 = _178;
             }
             else
             {
-                _215 = _192;
+                _179 = _158;
             }
-            if (_215)
+            if (_179)
             {
                 continue;
             }
             float w = exp(((-float(o.x * o.x)) / 60.0f) - (float(o.y * o.y) / 15.0f));
-            sum += (float4(u_orig.Load(int4(int3(int(d.x & 1023u), int((d.x >> uint(10)) & 1023u), int((d.x >> uint(20)) & 255u)), 0)).xyz, 1.0f) * w);
+            sum += (float4(u_orig.Load(int4(int3(int(d & 1023u), int((d >> uint(10)) & 1023u), int((d >> uint(20)) & 255u)), 0)).xyz, 1.0f) * w);
         }
     }
     frag = float4(sum.xyz / sum.w.xxx, 1.0f);

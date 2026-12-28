@@ -46,6 +46,8 @@ static bool lit25d_margin_dirty;
 // HD sprites: which texel of which one every pixel shows (tig/hd_sprites.h),
 // laid out like the G-buffer. Only there when the game has a sprite pack.
 static TigVideoBuffer* lit25d_hdid;
+// The same for soft ground only, and nothing drawn later covers it.
+static TigVideoBuffer* lit25d_hdground;
 static bool lit25d_hd_open(void);
 static void lit25d_hd_check_full(void);
 static bool lit25d_in_margin_pass;
@@ -68,6 +70,7 @@ static int lit25d_tile_x;
 static int lit25d_tile_y;
 static void lit25d_add_emitters(TigLit25dFrame* frame, int num_static);
 static void lit25d_add_candles(TigLit25dFrame* frame, SectorListNode* sectors, const bool* fixed, int num_static);
+static void lit25d_add_smoke(TigLit25dFrame* frame, SectorListNode* sectors);
 
 static void lit25d_destroy_buffer(void)
 {
@@ -78,6 +81,10 @@ static void lit25d_destroy_buffer(void)
     if (lit25d_hdid != NULL) {
         tig_video_buffer_destroy(lit25d_hdid);
         lit25d_hdid = NULL;
+    }
+    if (lit25d_hdground != NULL) {
+        tig_video_buffer_destroy(lit25d_hdground);
+        lit25d_hdground = NULL;
     }
     if (lit25d_roofmask != NULL) {
         tig_video_buffer_destroy(lit25d_roofmask);
@@ -118,6 +125,11 @@ static bool lit25d_create_buffer(tig_window_handle_t iso_window_handle)
             lit25d_hdid = NULL;
         } else {
             tig_video_buffer_fill(lit25d_hdid, NULL, 0);
+        }
+        if (tig_video_buffer_create(&vb_create_info, &lit25d_hdground) != TIG_OK) {
+            lit25d_hdground = NULL;
+        } else {
+            tig_video_buffer_fill(lit25d_hdground, NULL, 0);
         }
     }
     lit25d_origin_y = 0;
@@ -212,6 +224,9 @@ void lit25d_clear(const TigRect* rect)
         if (lit25d_hdid != NULL) {
             tig_video_buffer_fill(lit25d_hdid, &tmp, 0);
         }
+        if (lit25d_hdground != NULL) {
+            tig_video_buffer_fill(lit25d_hdground, &tmp, 0);
+        }
     }
 }
 
@@ -261,6 +276,11 @@ void lit25d_scroll(int dx, int dy)
     if (lit25d_hdid != NULL) {
         vb_blit_info.src_video_buffer = lit25d_hdid;
         vb_blit_info.dst_video_buffer = lit25d_hdid;
+        tig_video_buffer_blit(&vb_blit_info);
+    }
+    if (lit25d_hdground != NULL) {
+        vb_blit_info.src_video_buffer = lit25d_hdground;
+        vb_blit_info.dst_video_buffer = lit25d_hdground;
         tig_video_buffer_blit(&vb_blit_info);
     }
 
@@ -425,6 +445,13 @@ static bool lit25d_provide(TigLit25dFrame* frame)
             frame->hdid = (const uint32_t*)id_data.pixels;
         }
         tig_video_buffer_unlock(lit25d_hdid);
+    }
+    if (lit25d_hdground != NULL && tig_video_buffer_lock(lit25d_hdground) == TIG_OK) {
+        TigVideoBufferData ground_data;
+        if (tig_video_buffer_data(lit25d_hdground, &ground_data) == TIG_OK && ground_data.pitch == vb_data.pitch) {
+            frame->hdground = (const uint32_t*)ground_data.pixels;
+        }
+        tig_video_buffer_unlock(lit25d_hdground);
     }
     lit25d_hd_check_full();
     frame->x = window_data.rect.x - LIT25D_MARGIN;
@@ -606,6 +633,7 @@ static bool lit25d_provide(TigLit25dFrame* frame)
         sector_unlock(node->sec);
     }
     lit25d_add_candles(frame, sectors, fixed, frame->num_lights);
+    lit25d_add_smoke(frame, sectors);
     sector_list_destroy(sectors);
 
     lit25d_add_emitters(frame, frame->num_lights);
@@ -647,6 +675,9 @@ void lit25d_draw_margin(GameDrawInfo* draw_info)
         tig_video_buffer_fill(lit25d_gbuf, &tmp, 0);
         if (lit25d_hdid != NULL) {
             tig_video_buffer_fill(lit25d_hdid, &tmp, 0);
+        }
+        if (lit25d_hdground != NULL) {
+            tig_video_buffer_fill(lit25d_hdground, &tmp, 0);
         }
 
         TigRectListNode* node = tig_rect_node_create();
@@ -875,6 +906,124 @@ static void lit25d_add_candles(TigLit25dFrame* frame, SectorListNode* sectors, c
             c->ground_y = by;
             c->seed = (float)(((uint64_t)s->loc * 7u + (uint64_t)(s->loc >> 32) * 13u + (uint64_t)k * 37u) % 101u) / 101.0f;
         }
+    }
+}
+
+// Brick roofs with chimneys at their corners (art/roof/roofname.mes) stand on
+// factories and warehouses; BR3 is the flat one next to them.
+#define LIT25D_ROOF_BR2 2
+#define LIT25D_ROOF_BR3 4
+
+// Chimneys in and just below the view smoke, and the more brick roofs stand
+// around, the hazier the air: that picks out the factory quarters of Tarant
+// without listing them.
+static void lit25d_add_smoke(TigLit25dFrame* frame, SectorListNode* sectors)
+{
+    // Mouths of the chimneys in the art, by roof piece (the front corner's is
+    // too close to the street to smoke).
+    static const struct {
+        int piece;
+        int x;
+        int y;
+    } mouths[] = {
+        { TIG_ART_ROOF_PIECE_NORTH_EAST_OUTSIDE, 139, 12 },
+        { TIG_ART_ROOF_PIECE_NORTH_WEST_OUTSIDE, 25, 11 },
+        { TIG_ART_ROOF_PIECE_SOUTH_EAST_OUTSIDE, 25, 11 },
+    };
+    static float smog;
+    static Uint64 last;
+    static int last_map = -1;
+    float brick = 0.0f;
+
+    frame->num_stacks = 0;
+    frame->smog = 0.0f;
+    if (map_current_map() != map_by_type(MAP_TYPE_START_MAP)) {
+        last_map = -1;
+        return;
+    }
+
+    for (SectorListNode* node = sectors; node != NULL; node = node->next) {
+        Sector* sector;
+        if (!sector_lock(node->sec, &sector)) {
+            continue;
+        }
+        int64_t base = sector_loc_from_id(node->sec);
+        for (int k = 0; !sector->roofs.empty && k < SECTOR_ROOF_LIST_SIZE; k++) {
+            tig_art_id_t aid = sector->roofs.art_ids[k];
+            if (aid == TIG_ART_ID_INVALID) {
+                continue;
+            }
+            int num = (int)tig_art_num_get(aid);
+            if (num != LIT25D_ROOF_BR2 && num != LIT25D_ROOF_BR3) {
+                continue;
+            }
+
+            int64_t x;
+            int64_t y;
+            int64_t loc = LOCATION_MAKE(LOCATION_GET_X(base) + (k & 15) * 4 + 2, LOCATION_GET_Y(base) + (k >> 4) * 4 + 2);
+            location_xy(loc, &x, &y);
+            float dx = (float)(x + LIT25D_MARGIN) - frame->width * 0.5f;
+            float dy = ((float)(y + LIT25D_MARGIN) - frame->height * 0.5f) * 2.0f;
+            brick += expf(-(dx * dx + dy * dy) / (1300.0f * 1300.0f));
+
+            // A roof lifted off the house the player is in takes its
+            // chimneys along.
+            if (num != LIT25D_ROOF_BR2 || tig_art_roof_id_fill_get(aid)) {
+                continue;
+            }
+            for (int m = 0; m < (int)SDL_arraysize(mouths); m++) {
+                TigArtFrameData fd;
+                if (tig_art_roof_id_piece_get(aid) != mouths[m].piece || tig_art_frame_data(aid, &fd) != TIG_OK) {
+                    continue;
+                }
+                uint32_t h = (uint32_t)LOCATION_GET_X(loc) * 0x9E3779B1u ^ (uint32_t)LOCATION_GET_Y(loc) * 0x85EBCA6Bu;
+                h ^= h >> 15;
+                h *= 0x2C1B3C6Du;
+                h ^= h >> 13;
+                // One chimney of a house always smokes, the others sometimes.
+                if (m > 0 && h % 5 > 1) {
+                    continue;
+                }
+                float sx = (float)(x - 120 - fd.hot_x + (mouths[m].piece >= 9 ? fd.width - mouths[m].x : mouths[m].x) + LIT25D_MARGIN);
+                float sy = (float)(y - 200 - fd.hot_y + mouths[m].y + LIT25D_MARGIN);
+                if (sx < -260.0f || sx > frame->width + 260.0f || sy < 0.0f || sy > frame->height + 340.0f
+                    || frame->num_stacks >= TIG_LIT25D_MAX_STACKS) {
+                    continue;
+                }
+                TigLit25dStack* s = &frame->stacks[frame->num_stacks++];
+                s->x = sx;
+                s->y = sy;
+                s->seed = (float)(h % 997u) / 997.0f;
+                s->strength = m == 0 ? 1.0f : 0.7f;
+            }
+        }
+        sector_unlock(node->sec);
+    }
+
+    float target = (brick - 8.0f) / 38.0f;
+    target = target < 0.0f ? 0.0f : (target > 1.0f ? 1.0f : target);
+    // Rain washes the soot down.
+    target *= weather_enabled() ? 1.0f - 0.35f * frame->wet : 0.0f;
+
+    // Thickens and clears over some seconds while walking; at once after a
+    // load or a jump.
+    Uint64 now = SDL_GetTicks();
+    float step = (float)(now - last) / 6000.0f;
+    if (last_map != map_current_map() || now - last > 2000) {
+        smog = target;
+    } else if (smog < target) {
+        smog = smog + step < target ? smog + step : target;
+    } else {
+        smog = smog - step > target ? smog - step : target;
+    }
+    last = now;
+    last_map = map_current_map();
+    frame->smog = smog;
+
+    static Uint64 logged;
+    if (SDL_getenv("ARCANUM_LIT25D_LOG") != NULL && now - logged > 3000) {
+        logged = now;
+        tig_debug_printf("Lit25d: brick %.1f smog %.2f chimneys %d\n", brick, smog, frame->num_stacks);
     }
 }
 
@@ -2160,6 +2309,19 @@ static void lit25d_hd_free_page(void)
         }
         tig_video_buffer_unlock(lit25d_hdid);
     }
+    if (lit25d_hdground != NULL && tig_video_buffer_lock(lit25d_hdground) == TIG_OK) {
+        if (tig_video_buffer_data(lit25d_hdground, &data) == TIG_OK && data.pixels != NULL) {
+            for (int y = 0; y < data.height; y++) {
+                uint32_t* row = (uint32_t*)((uint8_t*)data.pixels + (size_t)y * (size_t)data.pitch);
+                for (int x = 0; x < data.width; x++) {
+                    if (row[x] != 0 && ((row[x] >> 20) & 255u) == (uint32_t)best) {
+                        row[x] = 0;
+                    }
+                }
+            }
+        }
+        tig_video_buffer_unlock(lit25d_hdground);
+    }
     for (int i = 0; i < LIT25D_HD_SLOTS; i++) {
         LitHdSprite* sprite = &lit25d_hd_sprites[i];
         if (sprite->state == LIT_HD_READY && ((sprite->code >> 20) & 255u) == (uint32_t)best) {
@@ -2195,6 +2357,9 @@ static void lit25d_hd_check_full(void)
         tig_hd_reset();
         if (lit25d_hdid != NULL) {
             tig_video_buffer_fill(lit25d_hdid, NULL, 0);
+        }
+        if (lit25d_hdground != NULL) {
+            tig_video_buffer_fill(lit25d_hdground, NULL, 0);
         }
         lit25d_hd_redraw = true;
     }
@@ -2242,25 +2407,16 @@ static void lit25d_hd_check_full(void)
     }
 }
 
-// Notes the HD texels this blit's pixels come from (or none).
-void lit25d_hd_mark(const TigArtBlitInfo* blit_info)
+// Notes the HD texels this blit's pixels come from (none if `sprite` is
+// NULL).
+static void lit25d_hd_write(TigVideoBuffer* buffer, LitHdSprite* sprite, const TigArtBlitInfo* blit_info, uint32_t bits)
 {
     TigVideoBufferData data;
     const TigRect* src = blit_info->src_rect;
     TigRect dst = *blit_info->dst_rect;
-    LitHdSprite* sprite = NULL;
-
-    if (lit25d_hdid == NULL || !lit25d_active()) {
-        return;
-    }
-    lit25d_sprite_seen(blit_info->art_id);
 
     dst.x += LIT25D_MARGIN;
     dst.y += LIT25D_MARGIN;
-    if (src->width == dst.width && src->height == dst.height && (blit_info->flags & TIG_ART_BLT_FLIP_Y) == 0) {
-        sprite = lit25d_hd_find(blit_info->art_id, blit_info->dst_rect);
-    }
-
     if (sprite == NULL) {
         TigArtBlitInfo info = *blit_info;
         TigRect src_rect = *src;
@@ -2271,16 +2427,16 @@ void lit25d_hd_mark(const TigArtBlitInfo* blit_info)
         info.palette = &lit25d_palette;
         info.src_rect = &src_rect;
         info.dst_rect = &dst;
-        info.dst_video_buffer = lit25d_hdid;
+        info.dst_video_buffer = buffer;
         info.scratch_video_buffer = NULL;
         tig_art_blit(&info);
         return;
     }
 
-    if (tig_video_buffer_lock(lit25d_hdid) != TIG_OK) {
+    if (tig_video_buffer_lock(buffer) != TIG_OK) {
         return;
     }
-    if (tig_video_buffer_data(lit25d_hdid, &data) == TIG_OK && data.pixels != NULL) {
+    if (tig_video_buffer_data(buffer, &data) == TIG_OK && data.pixels != NULL) {
         bool flip = (blit_info->flags & TIG_ART_BLT_FLIP_X) != 0;
         for (int y = 0; y < dst.height; y++) {
             int dy = dst.y + y;
@@ -2296,10 +2452,43 @@ void lit25d_hd_mark(const TigArtBlitInfo* blit_info)
             for (int x = x0; x < x1; x++) {
                 int tx = flip ? sprite->width - 1 - (src->x + x) : src->x + x;
                 if (mask[tx] != 0) {
-                    row[dst.x + x] = (code + (uint32_t)tx) | (flip ? TIG_HD_FLIP : 0u);
+                    row[dst.x + x] = (code + (uint32_t)tx) | (flip ? TIG_HD_FLIP : 0u) | bits;
                 }
             }
         }
     }
-    tig_video_buffer_unlock(lit25d_hdid);
+    tig_video_buffer_unlock(buffer);
+}
+
+static LitHdSprite* lit25d_hd_sprite_for(const TigArtBlitInfo* blit_info)
+{
+    const TigRect* src = blit_info->src_rect;
+    const TigRect* dst = blit_info->dst_rect;
+
+    lit25d_sprite_seen(blit_info->art_id);
+    if (src->width != dst->width || src->height != dst->height || (blit_info->flags & TIG_ART_BLT_FLIP_Y) != 0) {
+        return NULL;
+    }
+    return lit25d_hd_find(blit_info->art_id, blit_info->dst_rect);
+}
+
+void lit25d_hd_mark(const TigArtBlitInfo* blit_info)
+{
+    if (lit25d_hdid == NULL || !lit25d_active()) {
+        return;
+    }
+    lit25d_hd_write(lit25d_hdid, lit25d_hd_sprite_for(blit_info), blit_info, 0);
+}
+
+// A floor tile; `soft` = natural ground without straight edges.
+void lit25d_hd_mark_floor(const TigArtBlitInfo* blit_info, bool soft)
+{
+    if (lit25d_hdid == NULL || !lit25d_active()) {
+        return;
+    }
+    LitHdSprite* sprite = lit25d_hd_sprite_for(blit_info);
+    lit25d_hd_write(lit25d_hdid, sprite, blit_info, 0);
+    if (lit25d_hdground != NULL) {
+        lit25d_hd_write(lit25d_hdground, soft ? sprite : NULL, blit_info, TIG_HD_SOFT);
+    }
 }

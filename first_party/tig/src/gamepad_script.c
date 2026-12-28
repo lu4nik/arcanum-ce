@@ -160,6 +160,11 @@ static void script_exec(const char* line)
         script_resume_ms = now + 60;
     } else if (strcmp(cmd, "mouse") == 0) {
         tig_mouse_set_position(atoi(a), atoi(b));
+    } else if (strcmp(cmd, "view") == 0) {
+        // Centers the world view on tile a, b (the game's main loop reads it).
+        char view[64];
+        snprintf(view, sizeof(view), "%s %s", a, b);
+        SDL_SetHint("ARCANUM_TEST_VIEW", view);
     } else if (strcmp(cmd, "shot") == 0) {
         tig_video_capture_next_frame(a);
         script_resume_ms = now + 100;

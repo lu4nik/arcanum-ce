@@ -55,6 +55,8 @@ typedef struct LitUniforms {
     float lcol[TIG_LIT25D_MAX_LIGHTS * 4];
     float weather[4]; // fog, world offset x, y (mod 4096), number of candles
     float candle[TIG_LIT25D_MAX_CANDLES * 4];
+    float air[4]; // smog, number of chimneys
+    float stack[TIG_LIT25D_MAX_STACKS * 4];
 } LitUniforms;
 
 static SDL_GPUDevice* lit_device;
@@ -462,6 +464,8 @@ typedef struct LitLampMemo {
     float wx;
     float wy;
     float z;
+    Uint64 seen; // when the flame was last bright enough
+    Uint64 at; // when it was last looked for
     bool flame;
     bool used;
 } LitLampMemo;
@@ -551,6 +555,7 @@ static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
         float wx = lit_wrap4096(l->x + lit_frame.world_x);
         float wy = lit_wrap4096(l->y + lit_frame.world_y);
         LitLampMemo* memo = lit_lamp_memo_find(wx, wy);
+        float place = -100.0f;
         if (sy - 90 < 0 && !flame) {
             // The flame may be above the screen: trust what was seen before.
             if (memo != NULL) {
@@ -573,16 +578,34 @@ static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
             if (memo == NULL) {
                 memo = &lit_lamp_memos[lit_lamp_memo_next];
                 lit_lamp_memo_next = (lit_lamp_memo_next + 1) % LIT_LAMP_MEMOS;
+                SDL_zerop(memo);
             }
+            // The brightest spot of a burning fire is somewhere else in every
+            // frame of it; its light and smoke must not hop after it.
+            Uint64 now = SDL_GetTicks();
+            if (flame) {
+                float k = memo->seen != 0 && now - memo->at < 1000 ? (float)(now - memo->at) / 2500.0f : 1.0f;
+                memo->z += ((float)best_k - memo->z) * k;
+                memo->seen = now;
+            } else if (memo->seen != 0 && now - memo->seen < 700) {
+                flame = true;
+            } else {
+                memo->seen = 0;
+                memo->z = (float)best_k;
+            }
+            memo->at = now;
+            place = memo->z;
             memo->wx = wx;
             memo->wy = wy;
-            memo->z = (float)best_k;
             memo->flame = flame;
             memo->used = true;
         }
-        bool hidden = flame && lit_wall_hides((int)l->x, (int)l->y - best_k, l->y);
-        if (flame && best_k >= 14) {
-            l->z = (float)best_k;
+        if (place < -99.0f) {
+            place = (float)best_k;
+        }
+        bool hidden = flame && lit_wall_hides((int)l->x, (int)l->y - (int)place, l->y);
+        if (flame && place >= 13.5f) {
+            l->z = place;
         } else {
             l->z = 55.0f;
             l->y += 55.0f;
@@ -691,6 +714,15 @@ static void lit_fill_uniforms(void)
         u->candle[i * 4 + 2] = c->ground_y;
         u->candle[i * 4 + 3] = c->seed;
     }
+    u->air[0] = lit_frame.smog;
+    u->air[1] = (float)lit_frame.num_stacks;
+    for (int i = 0; i < lit_frame.num_stacks; i++) {
+        const TigLit25dStack* s = &lit_frame.stacks[i];
+        u->stack[i * 4 + 0] = s->x;
+        u->stack[i * 4 + 1] = s->y;
+        u->stack[i * 4 + 2] = s->seed;
+        u->stack[i * 4 + 3] = s->strength;
+    }
     for (int i = 0; i < n; i++) {
         const TigLit25dLight* l = &lit_frame.lights[i];
         u->lpos[i * 4 + 0] = l->x;
@@ -705,14 +737,15 @@ static void lit_fill_uniforms(void)
 }
 
 // Which HD sprite texel each pixel of a frame shows, kept with the frame: lit
-// frames are shown one late. Pairs of (texel, depth order).
+// frames are shown one late. Pairs of (texel, depth order), then the ground
+// texel of every pixel (see TigLit25dFrame.hdground).
 static uint32_t* lit_snap[2];
 static size_t lit_snap_size[2];
 static float lit_snap_world[2][8];
 
 static void lit_snapshot(int slot, int w, int h)
 {
-    size_t need = (size_t)w * (size_t)h * 8;
+    size_t need = (size_t)w * (size_t)h * 12;
 
     lit_snap_world[slot][0] = lit_frame.world_x - (float)lit_frame.x;
     lit_snap_world[slot][1] = lit_frame.world_y - (float)lit_frame.y;
@@ -740,15 +773,19 @@ static void lit_snapshot(int slot, int w, int h)
     }
     for (int y = 0; y < h; y++) {
         uint32_t* d = lit_snap[slot] + (size_t)y * (size_t)w * 2;
+        uint32_t* ground = lit_snap[slot] + (size_t)w * (size_t)h * 2 + (size_t)y * (size_t)w;
         int gy = y - lit_frame.y;
         if (gy < 0 || gy >= lit_frame.height) {
             SDL_memset(d, 0, (size_t)w * 8);
+            SDL_memset(ground, 0, (size_t)w * 4);
             continue;
         }
         const uint32_t* g = lit_frame.gbuf + (size_t)gy * (size_t)lit_frame.gbuf_pitch;
         const uint32_t* id = lit_frame.hdid + (size_t)gy * (size_t)lit_frame.gbuf_pitch;
+        const uint32_t* below = lit_frame.hdground != NULL ? lit_frame.hdground + (size_t)gy * (size_t)lit_frame.gbuf_pitch : NULL;
         for (int x = 0; x < w; x++) {
             int gx = x - lit_frame.x;
+            ground[x] = below != NULL && gx >= 0 && gx < lit_frame.width ? below[gx] : 0;
             uint32_t order = 0;
             uint32_t code = 0;
             if (gx >= 0 && gx < lit_frame.width) {

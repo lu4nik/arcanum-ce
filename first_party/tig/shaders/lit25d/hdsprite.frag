@@ -10,6 +10,7 @@ layout(set = 2, binding = 3) uniform sampler2DArray u_hd;    // HD sprites, 3x t
 layout(set = 2, binding = 4) uniform sampler2D u_ground_own; // hdsprite-ground.frag
 layout(set = 2, binding = 5) uniform sampler2D u_ground_all;
 layout(set = 2, binding = 6) uniform sampler2D u_lit; // 1 - alpha = how bright the veil is
+layout(set = 2, binding = 7) uniform usampler2D u_below; // soft ground texel, also under what stands on it
 layout(std140, set = 3, binding = 0) uniform HdUniforms {
     ivec4 u_size;  // game frame w, h
     vec4 u_world;  // pixel -> world x, y (mod 4096), z = time
@@ -41,6 +42,10 @@ uint ground_at(ivec2 p) {
     if (p.x < 0 || p.y < 0 || p.x >= u_size.x || p.y >= u_size.y) return 0u;
     uvec2 d = texelFetch(u_id, p, 0).rg;
     return d.x != 0u && (d.y & 0xFFFFu) == 1u ? d.y >> 16 : 0u;
+}
+uint below_at(ivec2 p) {
+    if (p.x < 0 || p.y < 0 || p.x >= u_size.x || p.y >= u_size.y) return 0u;
+    return texelFetch(u_below, p, 0).r & 0xBFFFFFFFu;
 }
 float hash(vec2 c, float period) {
     c = mod(c, period);
@@ -92,8 +97,11 @@ void main() {
             for (int k = 0; k < 3; k++) {
                 ivec2 t3 = p3 + ivec2(floor(b * 3.0 + 0.5));
                 ivec2 t = t3 / 3;
-                if (t3.x >= 0 && t3.y >= 0 && (ground_at(t) & 4u) != 0u) {
-                    own = hd(id_at(t).x, t3 - t * 3);
+                // Not what is seen there: someone walking past would change
+                // the ground beside them.
+                uint g = t3.x >= 0 && t3.y >= 0 ? below_at(t) : 0u;
+                if (g != 0u) {
+                    own = hd(g, t3 - t * 3);
                     // The colour runs from tile to tile, along a ragged line.
                     vec2 at = (vec2(t3) + 0.5) / 3.0;
                     vec2 r = (vec2(p3) / 3.0 + u_world.xy) * vec2(1.0, 2.0) / 16.0;

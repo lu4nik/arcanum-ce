@@ -17,6 +17,7 @@ void lit25d_clear(const TigRect* rect);
 void lit25d_scroll(int dx, int dy);
 void lit25d_blit(const TigArtBlitInfo* blit_info, int anchor_y, int cls);
 void lit25d_hd_mark(const TigArtBlitInfo* blit_info);
+void lit25d_hd_mark_floor(const TigArtBlitInfo* blit_info, bool soft);
 void lit25d_blit_faded_roof(const TigArtBlitInfo* blit_info);
 bool lit25d_margin_pass(void);
 void lit25d_emit(const TigArtBlitInfo* blit_info);

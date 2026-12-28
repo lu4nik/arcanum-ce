@@ -737,6 +737,8 @@ void tile_draw_iso(GameDrawInfo* draw_info)
                                         }
                                     }
 
+                                    int lit_water = lit25d_active() && tile_type != 0 ? a_name_tile_water_parts(art_blit_info.art_id) : 0;
+
                                     // Local experiment (lit25d): HD version of this tile.
                                     {
                                         TigArtBlitInfo hd_info = art_blit_info;
@@ -750,13 +752,12 @@ void tile_draw_iso(GameDrawInfo* draw_info)
                                             hd_info.flags = 0;
                                             hd_info.src_rect = &hd_src;
                                             hd_info.dst_rect = &hd_dst;
-                                            lit25d_hd_mark(&hd_info);
+                                            lit25d_hd_mark_floor(&hd_info, (lit_water & 8) != 0);
                                         }
                                     }
 
                                     // Local experiment (lit25d): mark indoor floor so the sun skips it.
                                     int lit_slot = lit25d_active() ? lit25d_hd_slot(art_blit_info.art_id) : -1;
-                                    int lit_water = lit25d_active() && tile_type != 0 ? a_name_tile_water_parts(art_blit_info.art_id) : 0;
                                     // Natural ground needs no mark unless it is also water.
                                     int lit_mark = lit_water & 3;
                                     if ((tile_type == 0 || lit_slot >= 0 || lit_mark != 0 || lit_water != 0) && lit25d_active()) {

@@ -673,6 +673,11 @@ float weather_wetness(void)
     return weather_wet;
 }
 
+bool weather_enabled(void)
+{
+    return weather_get_mode() != 0;
+}
+
 float weather_fog(void)
 {
     if (weather_get_mode() == 0) {

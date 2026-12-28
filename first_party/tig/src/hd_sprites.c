@@ -41,6 +41,7 @@ static SDL_GPUSampler* hd_sampler;
 static SDL_GPUTexture* hd_orig_tex;
 static SDL_GPUTexture* hd_hd_tex;
 static SDL_GPUTexture* hd_id_tex;
+static SDL_GPUTexture* hd_below_tex; // the soft ground, also under what stands on it
 static SDL_GPUTexture* hd_ratio_tex;
 static SDL_GPUTexture* hd_ground_tex[2];
 static SDL_GPUGraphicsPipeline* hd_ground_pipeline;
@@ -206,7 +207,7 @@ static bool hd_init(SDL_GPUDevice* device)
 
     SDL_GPUShader* vs = tig_lit25d_make_shader(device, "lit25d_vert", lit25d_vert_msl, lit25d_vert_hlsl, true, 0);
     SDL_GPUShader* light = tig_lit25d_make_shader(device, "hdsprite_light", hdsprite_light_msl, hdsprite_light_hlsl, false, 3);
-    SDL_GPUShader* fs = tig_lit25d_make_shader(device, "hdsprite", hdsprite_msl, hdsprite_hlsl, false, 7);
+    SDL_GPUShader* fs = tig_lit25d_make_shader(device, "hdsprite", hdsprite_msl, hdsprite_hlsl, false, 8);
     SDL_GPUShader* ground = tig_lit25d_make_shader(device, "hdsprite_ground", hdsprite_ground_msl, hdsprite_ground_hlsl, false, 2);
     hd_ground_pipeline = hd_make_pipeline(vs, ground, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
     if (ground != NULL) SDL_ReleaseGPUShader(device, ground);
@@ -240,7 +241,7 @@ void tig_hd_exit(SDL_GPUDevice* device)
     if (hd_device == NULL || hd_device != device) {
         return;
     }
-    SDL_GPUTexture** textures[] = { &hd_orig_tex, &hd_hd_tex, &hd_id_tex, &hd_ratio_tex, &hd_ground_tex[0], &hd_ground_tex[1], &hd_out_tex };
+    SDL_GPUTexture** textures[] = { &hd_orig_tex, &hd_hd_tex, &hd_id_tex, &hd_below_tex, &hd_ratio_tex, &hd_ground_tex[0], &hd_ground_tex[1], &hd_out_tex };
     for (size_t i = 0; i < SDL_arraysize(textures); i++) {
         if (*textures[i] != NULL) {
             SDL_ReleaseGPUTexture(device, *textures[i]);
@@ -264,7 +265,7 @@ static bool hd_targets(int w, int h)
     if (w == hd_w && h == hd_h) {
         return true;
     }
-    SDL_GPUTexture** textures[] = { &hd_id_tex, &hd_ratio_tex, &hd_ground_tex[0], &hd_ground_tex[1], &hd_out_tex };
+    SDL_GPUTexture** textures[] = { &hd_id_tex, &hd_below_tex, &hd_ratio_tex, &hd_ground_tex[0], &hd_ground_tex[1], &hd_out_tex };
     for (size_t i = 0; i < SDL_arraysize(textures); i++) {
         if (*textures[i] != NULL) {
             SDL_ReleaseGPUTexture(hd_device, *textures[i]);
@@ -275,14 +276,15 @@ static bool hd_targets(int w, int h)
     SDL_GPUTransferBufferCreateInfo tb;
     SDL_zero(tb);
     tb.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    tb.size = (Uint32)w * (Uint32)h * 8;
+    tb.size = (Uint32)w * (Uint32)h * 12;
     hd_id_up = SDL_CreateGPUTransferBuffer(hd_device, &tb);
     hd_id_tex = hd_texture(SDL_GPU_TEXTUREFORMAT_R32G32_UINT, w, h, 0, false);
+    hd_below_tex = hd_texture(SDL_GPU_TEXTUREFORMAT_R32_UINT, w, h, 0, false);
     hd_ratio_tex = hd_texture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, w, h, 0, true);
     hd_ground_tex[0] = hd_texture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, w, h, 0, true);
     hd_ground_tex[1] = hd_texture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, w, h, 0, true);
     hd_out_tex = hd_texture(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, w * 3, h * 3, 0, true);
-    if (hd_id_up == NULL || hd_id_tex == NULL || hd_ratio_tex == NULL || hd_ground_tex[0] == NULL || hd_ground_tex[1] == NULL || hd_out_tex == NULL) {
+    if (hd_id_up == NULL || hd_id_tex == NULL || hd_below_tex == NULL || hd_ratio_tex == NULL || hd_ground_tex[0] == NULL || hd_ground_tex[1] == NULL || hd_out_tex == NULL) {
         hd_w = hd_h = 0;
         return false;
     }
@@ -355,7 +357,7 @@ static void hd_flush_uploads(SDL_GPUCopyPass* copy)
 static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline, SDL_GPUTexture* target_tex, SDL_GPUTexture** textures, int num)
 {
     SDL_GPUColorTargetInfo target;
-    SDL_GPUTextureSamplerBinding bind[7];
+    SDL_GPUTextureSamplerBinding bind[8];
     struct {
         int32_t size[4];
         float world[8];
@@ -412,22 +414,23 @@ SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, 
     if (map == NULL) {
         return up;
     }
-    memcpy(map, hd_ids, (size_t)w * (size_t)h * 8);
+    memcpy(map, hd_ids, (size_t)w * (size_t)h * 12);
     SDL_UnmapGPUTransferBuffer(device, hd_id_up);
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     hd_flush_uploads(copy);
     hd_copy_to_texture(copy, hd_id_up, 0, hd_id_tex, 0, 0, 0, w, h);
+    hd_copy_to_texture(copy, hd_id_up, (Uint32)w * (Uint32)h * 8, hd_below_tex, 0, 0, 0, w, h);
     SDL_EndGPUCopyPass(copy);
 
     SDL_GPUTexture* light_in[] = { lit, hd_id_tex, hd_orig_tex };
     hd_pass(cmd, hd_light_pipeline, hd_ratio_tex, light_in, 3);
-    SDL_GPUTexture* ground_in[] = { hd_id_tex, hd_orig_tex };
+    SDL_GPUTexture* ground_in[] = { hd_below_tex, hd_orig_tex };
     for (int i = 0; i < 2; i++) {
         hd_world[3] = (float)i;
         hd_pass(cmd, hd_ground_pipeline, hd_ground_tex[i], ground_in, 2);
     }
-    SDL_GPUTexture* in[] = { up, hd_id_tex, hd_ratio_tex, hd_hd_tex, hd_ground_tex[0], hd_ground_tex[1], lit };
-    hd_pass(cmd, hd_pipeline, hd_out_tex, in, 7);
+    SDL_GPUTexture* in[] = { up, hd_id_tex, hd_ratio_tex, hd_hd_tex, hd_ground_tex[0], hd_ground_tex[1], lit, hd_below_tex };
+    hd_pass(cmd, hd_pipeline, hd_out_tex, in, 8);
     return hd_out_tex;
 }

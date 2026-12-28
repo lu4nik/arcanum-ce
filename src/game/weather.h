@@ -16,6 +16,9 @@ void weather_resize(tig_window_handle_t iso_window_handle);
 // How wet the ground is, 0..1: soaks up while it rains, dries slowly.
 float weather_wetness(void);
 
+// Whether the weather option is on.
+bool weather_enabled(void);
+
 // Ground fog, 0..1.
 float weather_fog(void);
 

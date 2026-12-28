@@ -14,6 +14,8 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
     vec4 u_lcol[64];  // rgb, a = flicker + 1 (visible flame) + 2 (in a building)
     vec4 u_weather;   // x = fog, yz = world offset of the view (mod 4096), w = candles
     vec4 u_candle[64]; // xy = wick (G-buffer), z = foot of the stand, w = seed
+    vec4 u_air;       // x = smog, y = chimneys
+    vec4 u_stack[16]; // xy = mouth, z = seed, w = strength
 };
 #define u_origin u_iparams.x
 #define u_mode u_iparams.y
@@ -28,6 +30,7 @@ layout(std140, set = 3, binding = 0) uniform LitUniforms {
 #define u_night u_params.w
 #define u_wet u_grade.w
 #define u_fog u_weather.x
+#define u_smog u_air.x
 
 layout(location = 0) out vec4 frag;
 
@@ -463,6 +466,26 @@ float fire_smoke(vec2 qf, vec2 flame) {
     return body * along * (0.35 + 0.65 * n);
 }
 
+// Chimney: coal smoke that leaves the mouth narrow and dense, billows, leans
+// with the wind and thins out.
+float chimney_smoke(vec2 v, float seed) {
+    float up = -v.y;
+    if (up < -3.0 || up > 340.0 || abs(v.x) > 260.0) return 0.0;
+    up = max(up, 0.0);
+    float t = u_time + seed * 61.0;
+    float x = v.x - wind_dir().x * (up * 0.22 + up * up * 0.0013)
+        - sin(up * 0.022 - t * 0.7) * up * 0.05;
+    float width = 4.5 + up * 0.17;
+    // Billows ride up with the smoke and grow with it.
+    float grow = 1.0 + up / 110.0;
+    vec2 p = vec2(x, up - t * 26.0 * grow) / grow + seed * 331.0;
+    float n = 0.62 * fog_noise(p / 15.0, 256.0) + 0.38 * fog_noise(p / 6.5 + 17.0, 256.0);
+    float edge = x / (width * (0.70 + 0.75 * n));
+    float body = exp(-edge * edge * 1.3);
+    float along = smoothstep(-3.0, 5.0, -v.y) * (1.0 - smoothstep(110.0, 340.0, up));
+    return body * along * (0.35 + 0.65 * smoothstep(0.25, 0.70, n));
+}
+
 // Candle flame on a wick at the origin: rgb = colour, a = coverage. About 7
 // game pixels tall, leaning and stretching a little.
 vec4 candle_flame(vec2 v, float seed) {
@@ -698,8 +721,8 @@ void main() {
             smoke = max(smoke, fire_smoke(vec2(q), flame));
         }
         // In fog every lamp wears a wide halo.
-        if (u_fog > 0.0 && (!indoor || cls == 3u || cls == 4u) && !(cls != 0u && ((code >> 21) & 1u) != 0u)) {
-            glow += u_lcol[i].rgb * exp(-r2 / 16000.0) * 0.20 * u_fog * (0.4 + 0.6 * u_night);
+        if (max(u_fog, u_smog) > 0.0 && (!indoor || cls == 3u || cls == 4u) && !(cls != 0u && ((code >> 21) & 1u) != 0u)) {
+            glow += u_lcol[i].rgb * exp(-r2 / 16000.0) * 0.20 * max(u_fog, 0.55 * u_smog) * (0.4 + 0.6 * u_night);
         }
     }
 
@@ -774,6 +797,31 @@ void main() {
         fogc += acc * 0.30 / (1.0 + dot(acc, vec3(0.333)) * 0.5);
         outc = mix(outc, fogc, amount);
         veil = mix(veil, fogc, amount);
+    }
+    // Smog of the factory quarter: a thin brownish haze that hangs over the
+    // whole street, in slow broad drifts (ARCANUM_LIT25D_SKIP bit 4096 off).
+    if (u_smog > 0.0 && fog_here && (u_skip & 4096) == 0) {
+        vec2 pw = vec2(q) + u_weather.yz;
+        float n = 0.6 * fog_noise(pw / 256.0 + vec2(u_time * 0.020, u_time * 0.006), 16.0)
+            + 0.4 * fog_noise(pw / 128.0 - vec2(u_time * 0.015, u_time * 0.022), 32.0);
+        float amount = u_smog * (0.09 + 0.24 * smoothstep(0.20, 0.80, n));
+        vec3 smogc = vec3(0.55, 0.49, 0.41) * mix(1.0, 0.34, u_night) * u_grade.xyz;
+        smogc += acc * 0.25 / (1.0 + dot(acc, vec3(0.333)) * 0.5);
+        outc = mix(outc, smogc, amount);
+        veil = mix(veil, smogc, amount);
+    }
+    if ((u_skip & 8192) == 0) {
+        float coal = 0.0;
+        for (int i = 0; i < int(u_air.y); i++) {
+            vec4 s = u_stack[i];
+            coal = max(coal, s.w * chimney_smoke(vec2(q) + 0.5 - s.xy, s.z));
+        }
+        if (coal > 0.0) {
+            vec3 coalc = mix(vec3(0.46, 0.44, 0.42), vec3(0.70, 0.67, 0.62), 1.0 - coal)
+                * mix(1.0, 0.34, u_night) * u_grade.xyz;
+            outc = mix(outc, coalc, min(coal * 1.05, 0.85));
+            veil = mix(veil, coalc, min(coal * 1.05, 0.85));
+        }
     }
     // Smoke veils what is behind it, lit by the scene's ambient light.
     if (smoke > 0.0) {

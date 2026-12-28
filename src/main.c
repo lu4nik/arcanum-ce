@@ -536,6 +536,16 @@ void main_loop(void)
         }
 
         tig_ping();
+        // Local test hook: the script command "view X Y".
+        const char* test_view = SDL_GetHint("ARCANUM_TEST_VIEW");
+        if (test_view != NULL) {
+            char* end;
+            int64_t view_x = SDL_strtoll(test_view, &end, 10);
+            int64_t view_y = SDL_strtoll(end, NULL, 10);
+            SDL_ResetHint("ARCANUM_TEST_VIEW");
+            location_origin_set(LOCATION_MAKE(view_x, view_y));
+        }
+
         gamelib_ping();
         iso_redraw();
         tig_window_display();

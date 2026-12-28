@@ -18,6 +18,8 @@ extern "C" {
 // Set in a sprite texel code when the sprite is drawn mirrored; the code then
 // counts down along x.
 #define TIG_HD_FLIP 0x80000000u
+// In the ground buffer: ground without straight edges.
+#define TIG_HD_SOFT 0x40000000u
 #define TIG_HD_MAX_SIDE 1022
 
 // Stores a sprite: its original pixels (w x h, RGBA) and the HD ones (3w x 3h,

@@ -17,6 +17,7 @@ extern "C" {
 
 #define TIG_LIT25D_MAX_LIGHTS 64
 #define TIG_LIT25D_MAX_CANDLES 64
+#define TIG_LIT25D_MAX_STACKS 16
 
 // G-buffer encoding (low 24 bits of each pixel).
 #define TIG_LIT25D_CLASS_SHIFT 16
@@ -66,10 +67,19 @@ typedef struct TigLit25dCandle {
     float seed; // 0..1, so neighbours don't flicker together
 } TigLit25dCandle;
 
+// A smoking chimney.
+typedef struct TigLit25dStack {
+    float x; // window coords of its mouth
+    float y;
+    float seed; // 0..1
+    float strength; // 0..1
+} TigLit25dStack;
+
 typedef struct TigLit25dFrame {
     const uint32_t* gbuf;
     int gbuf_pitch; // in pixels
     const uint32_t* hdid; // same layout: the HD sprite texel each pixel shows (tig/hd_sprites.h), or NULL
+    const uint32_t* hdground; // same, of the soft ground there, also where something stands on it; or NULL
     int x; // where the G-buffer (iso window) sits on screen
     int y;
     int width;
@@ -91,6 +101,9 @@ typedef struct TigLit25dFrame {
     TigLit25dLight lights[TIG_LIT25D_MAX_LIGHTS];
     int num_candles;
     TigLit25dCandle candles[TIG_LIT25D_MAX_CANDLES];
+    float smog; // 0 clean air .. 1 factory quarter
+    int num_stacks;
+    TigLit25dStack stacks[TIG_LIT25D_MAX_STACKS];
 } TigLit25dFrame;
 
 typedef bool (*TigLit25dProvider)(TigLit25dFrame* frame);
