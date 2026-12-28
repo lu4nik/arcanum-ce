@@ -543,6 +543,13 @@ void main_loop(void)
             int64_t view_x = SDL_strtoll(test_view, &end, 10);
             int64_t view_y = SDL_strtoll(end, NULL, 10);
             SDL_ResetHint("ARCANUM_TEST_VIEW");
+            // Small numbers: from where the hero stands.
+            if (view_x < 10000 && view_y < 10000) {
+                int64_t hero = obj_field_int64_get(player_get_local_pc_obj(), OBJ_F_LOCATION);
+                view_x += LOCATION_GET_X(hero);
+                view_y += LOCATION_GET_Y(hero);
+                SDL_Log("Test view: %lld %lld", (long long)view_x, (long long)view_y);
+            }
             location_origin_set(LOCATION_MAKE(view_x, view_y));
         }
 

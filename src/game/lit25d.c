@@ -967,9 +967,9 @@ static void lit25d_add_smoke(TigLit25dFrame* frame, SectorListNode* sectors)
             float dy = ((float)(y + LIT25D_MARGIN) - frame->height * 0.5f) * 2.0f;
             brick += expf(-(dx * dx + dy * dy) / (1300.0f * 1300.0f));
 
-            // A roof lifted off the house the player is in takes its
-            // chimneys along.
-            if (num != LIT25D_ROOF_BR2 || tig_art_roof_id_fill_get(aid)) {
+            // A roof lifted off the house the player is in, or hidden as
+            // they walk behind it, takes its chimneys along.
+            if (num != LIT25D_ROOF_BR2 || tig_art_roof_id_fill_get(aid) || tig_art_roof_id_fade_get(aid)) {
                 continue;
             }
             for (int m = 0; m < (int)SDL_arraysize(mouths); m++) {
