@@ -807,9 +807,11 @@ static void lit_snapshot(int slot, int w, int h)
     // (ARCANUM_LIT25D_SKIP bit 16384 off).
     int lamps = 0;
     static int no_dust = -1;
+    static int no_glow = -1;
     if (no_dust < 0) {
         const char* e = SDL_getenv("ARCANUM_LIT25D_SKIP");
         no_dust = e != NULL && (SDL_atoi(e) & 16384) != 0;
+        no_glow = e != NULL && (SDL_atoi(e) & 32768) != 0;
     }
     for (int i = 0; i < lit_frame.num_lights && lamps < TIG_HD_MAX_LAMPS && !no_dust; i++) {
         const TigLit25dLight* l = &lit_frame.lights[i];
@@ -825,6 +827,33 @@ static void lit_snapshot(int slot, int w, int h)
         lamps++;
     }
     lit_snap_world[slot][7] = (float)lamps;
+    // What burns and glows (ARCANUM_LIT25D_SKIP bit 32768 off): lamps with a
+    // flame, fires and spells, candles. Less by day, out of doors.
+    float* flame = &lit_snap_world[slot][TIG_HD_FLAMES_AT + 4];
+    float day = 0.50f + 0.50f * lit_frame.night;
+    int flames = 0;
+    for (int i = 0; i < lit_frame.num_lights && flames < TIG_HD_MAX_FLAMES && !no_glow; i++) {
+        const TigLit25dLight* l = &lit_frame.lights[i];
+        bool emitter = l->flicker > 0.10f && l->flicker < 1.0f;
+        if (l->flicker < 1.0f && !l->side && !emitter) {
+            continue;
+        }
+        flame[0] = (l->side ? l->side_x : l->x) + (float)lit_frame.x;
+        flame[1] = (l->side ? l->side_y : l->y - l->z) + (float)lit_frame.y;
+        flame[2] = (l->indoor ? 1.0f : day) * (l->side ? 1.6f : 1.0f);
+        flame[3] = emitter ? SDL_clamp(l->radius * 0.6f, 40.0f, 120.0f) : 44.0f;
+        flame += 4;
+        flames++;
+    }
+    for (int i = 0; i < lit_frame.num_candles && flames < TIG_HD_MAX_FLAMES && !no_glow; i++) {
+        flame[0] = lit_frame.candles[i].x + (float)lit_frame.x;
+        flame[1] = lit_frame.candles[i].y - 3.0f + (float)lit_frame.y;
+        flame[2] = 1.0f;
+        flame[3] = 12.0f;
+        flame += 4;
+        flames++;
+    }
+    lit_snap_world[slot][TIG_HD_FLAMES_AT] = (float)flames;
 
     if (lit_snap_size[slot] != need) {
         SDL_free(lit_snap[slot]);

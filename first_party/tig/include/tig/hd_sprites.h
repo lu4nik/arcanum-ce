@@ -21,9 +21,12 @@ extern "C" {
 // In the ground buffer: ground without straight edges.
 #define TIG_HD_SOFT 0x40000000u
 #define TIG_HD_MAX_SIDE 1022
-// `world` of tig_hd_set_frame: 8 numbers, then x, y, strength, 0 of each lamp.
+// `world` of tig_hd_set_frame: 8 numbers; x, y, strength, 0 of each lamp; the
+// number of flames that glow and 3 more; x, y, strength, reach of each flame.
 #define TIG_HD_MAX_LAMPS 16
-#define TIG_HD_FRAME_FLOATS (8 + TIG_HD_MAX_LAMPS * 4)
+#define TIG_HD_MAX_FLAMES 32
+#define TIG_HD_FLAMES_AT (8 + TIG_HD_MAX_LAMPS * 4)
+#define TIG_HD_FRAME_FLOATS (TIG_HD_FLAMES_AT + 4 + TIG_HD_MAX_FLAMES * 4)
 
 // Stores a sprite: its original pixels (w x h, RGBA) and the HD ones (3w x 3h,
 // RGBA). Returns the code of its top-left texel (+1 = next column, +1024 =

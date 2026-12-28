@@ -11,6 +11,8 @@ layout(set = 2, binding = 4) uniform sampler2D u_ground_own; // hdsprite-ground.
 layout(set = 2, binding = 5) uniform sampler2D u_ground_all;
 layout(set = 2, binding = 6) uniform sampler2D u_lit; // 1 - alpha = how bright the veil is
 layout(set = 2, binding = 7) uniform usampler2D u_below; // soft ground texel, also under what stands on it
+layout(set = 2, binding = 8) uniform sampler2D u_glow;  // hdsprite-glow.frag, close to the flame
+layout(set = 2, binding = 9) uniform sampler2D u_glow2; // and wide
 layout(std140, set = 3, binding = 0) uniform HdUniforms {
     ivec4 u_size;  // game frame w, h
     vec4 u_world;  // pixel -> world x, y (mod 4096), z = time
@@ -47,6 +49,14 @@ uint ground_at(ivec2 p) {
 uint below_at(ivec2 p) {
     if (p.x < 0 || p.y < 0 || p.x >= u_size.x || p.y >= u_size.y) return 0u;
     return texelFetch(u_below, p, 0).r & 0xBFFFFFFFu;
+}
+vec3 glow_at(sampler2D tex, vec2 at) {
+    at = at / 4.0 - 0.5;
+    ivec2 i = ivec2(floor(at));
+    vec2 f = at - vec2(i);
+    ivec2 m = (u_size.xy + 3) / 4 - 1;
+    #define G(x, y) texelFetch(tex, clamp(i + ivec2(x, y), ivec2(0), m), 0).rgb
+    return mix(mix(G(0, 0), G(1, 0), f.x), mix(G(0, 1), G(1, 1), f.x), f.y);
 }
 float hash(vec2 c, float period) {
     c = mod(c, period);
@@ -217,5 +227,15 @@ void main() {
     res = mix(res, front.rgb, front.a);
     // Rooms only (top bit, lit_snapshot).
     if (u_veil.w > 0.0 && (texelFetch(u_id, p, 0).g >> 31) != 0u) res += dust((vec2(p3) + 0.5) / 3.0);
+    // Fire and lamps glow. Even a small flame shows it, a big one does not
+    // wash the picture out.
+    vec2 at = (vec2(p3) + 0.5) / 3.0;
+    vec3 glow = glow_at(u_glow, at) * 0.9 + glow_at(u_glow2, at) * 1.6;
+    float most = max(glow.r, max(glow.g, glow.b));
+    if (most > 0.002) {
+        glow *= 0.42 * (1.0 - exp(-3.4 * pow(most, 0.75))) / most;
+        glow += (hash(vec2(p3), 4096.0) - 0.5) / 255.0;
+        res = 1.0 - (1.0 - min(res, vec3(1.0))) * (1.0 - glow);
+    }
     frag = vec4(res, 1.0);
 }
