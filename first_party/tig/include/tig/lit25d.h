@@ -57,6 +57,9 @@ typedef struct TigLit25dLight {
     float g;
     float b;
     float flicker; // 0 = steady, ~0.1 = flame
+    bool side; // set by the pass: a lamp on a wall, whose flame is beside the light
+    float side_x; // (that flame, from x, y)
+    float side_y;
     bool indoor; // stands in a building: a fire there gives no smoke
 } TigLit25dLight;
 

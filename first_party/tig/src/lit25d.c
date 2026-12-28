@@ -468,6 +468,9 @@ typedef struct LitLampMemo {
     Uint64 at; // when it was last looked for
     bool flame;
     bool used;
+    bool side; // see lit_side_flame
+    float side_x;
+    float side_y;
 } LitLampMemo;
 
 #define LIT_LAMP_MEMOS 128
@@ -517,10 +520,43 @@ static bool lit_wall_hides(int x, int y, float ground_y)
     return (float)anchor > ground_y + 24.0f;
 }
 
+// The light of a lantern on a wall lies on the ground in front of it, and its
+// flame is up and to one side: a small, bright, yellow spot. Remembered, as
+// people walk in front of it.
+static void lit_side_flame(LitLampMemo* memo, const uint32_t* src, int pitch_px, int w, int h, int sx, int sy)
+{
+    float best = 0.72f;
+
+    for (int k = 24; k <= 76; k++) {
+        int y = sy - k;
+        if (y < 0 || y >= h) {
+            continue;
+        }
+        for (int dx = -26; dx <= 26; dx++) {
+            int x = sx + dx;
+            if (x < 0 || x >= w) {
+                continue;
+            }
+            uint32_t p = src[(size_t)y * (size_t)pitch_px + (size_t)x];
+            int r = (int)((p >> 16) & 0xFF);
+            int g = (int)((p >> 8) & 0xFF);
+            int b = (int)(p & 0xFF);
+            float luma = ((float)r * 0.299f + (float)g * 0.587f + (float)b * 0.114f) / 255.0f;
+            if (luma > best && r >= g && r > b + 50) {
+                best = luma;
+                memo->side = true;
+                memo->side_x = (float)dx;
+                memo->side_y = (float)-k;
+            }
+        }
+    }
+}
+
 static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
 {
     for (int i = 0; i < lit_frame.num_lights && i < TIG_LIT25D_MAX_LIGHTS; i++) {
         TigLit25dLight* l = &lit_frame.lights[i];
+        l->side = false;
         if (l->z >= 0.0f) {
             continue;
         }
@@ -599,6 +635,14 @@ static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
             memo->wy = wy;
             memo->flame = flame;
             memo->used = true;
+        }
+        if (memo != NULL && !flame && l->indoor && l->radius < 150.0f && l->flicker > 0.05f) {
+            if (!memo->side) {
+                lit_side_flame(memo, src, pitch_px, w, h, sx, sy);
+            }
+            l->side = memo->side;
+            l->side_x = l->x + memo->side_x;
+            l->side_y = l->y + memo->side_y;
         }
         if (place < -99.0f) {
             place = (float)best_k;
@@ -742,7 +786,7 @@ static void lit_fill_uniforms(void)
 // texel of every pixel (see TigLit25dFrame.hdground).
 static uint32_t* lit_snap[2];
 static size_t lit_snap_size[2];
-static float lit_snap_world[2][8];
+static float lit_snap_world[2][TIG_HD_FRAME_FLOATS];
 
 static void lit_snapshot(int slot, int w, int h)
 {
@@ -759,6 +803,28 @@ static void lit_snapshot(int slot, int w, int h)
     lit_snap_world[slot][4] = vr / vm;
     lit_snap_world[slot][5] = vg / vm;
     lit_snap_world[slot][6] = vb / vm;
+    // The lamps indoors, for the dust in their light
+    // (ARCANUM_LIT25D_SKIP bit 16384 off).
+    int lamps = 0;
+    static int no_dust = -1;
+    if (no_dust < 0) {
+        const char* e = SDL_getenv("ARCANUM_LIT25D_SKIP");
+        no_dust = e != NULL && (SDL_atoi(e) & 16384) != 0;
+    }
+    for (int i = 0; i < lit_frame.num_lights && lamps < TIG_HD_MAX_LAMPS && !no_dust; i++) {
+        const TigLit25dLight* l = &lit_frame.lights[i];
+        // Only lamps one can see (flicker + 1).
+        if ((l->flicker < 1.0f && !l->side) || !l->indoor) {
+            continue;
+        }
+        float* o = &lit_snap_world[slot][8 + lamps * 4];
+        o[0] = (l->side ? l->side_x : l->x) + (float)lit_frame.x;
+        o[1] = (l->side ? l->side_y : l->y - l->z) + (float)lit_frame.y;
+        o[2] = SDL_min((l->r + l->g + l->b) * 0.5f, 1.0f) * (l->side ? 0.75f : 1.0f);
+        o[3] = 0.0f;
+        lamps++;
+    }
+    lit_snap_world[slot][7] = (float)lamps;
 
     if (lit_snap_size[slot] != need) {
         SDL_free(lit_snap[slot]);
@@ -800,6 +866,10 @@ static void lit_snapshot(int slot, int w, int h)
                     order = (uint32_t)(SDL_clamp(anchor, -16000, 16000) + 16002);
                 }
                 code = order != 0 ? id[gx] : 0;
+                // Inside a room with its roof lifted.
+                if (cls != 15 && cls != TIG_LIT25D_CLASS_ROOF && ((g[gx] >> (cls == 0 ? 20 : 21)) & 1u) != 0) {
+                    order |= 0x80000000u;
+                }
             }
             d[x * 2] = code;
             d[x * 2 + 1] = order;

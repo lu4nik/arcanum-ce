@@ -21,6 +21,9 @@ extern "C" {
 // In the ground buffer: ground without straight edges.
 #define TIG_HD_SOFT 0x40000000u
 #define TIG_HD_MAX_SIDE 1022
+// `world` of tig_hd_set_frame: 8 numbers, then x, y, strength, 0 of each lamp.
+#define TIG_HD_MAX_LAMPS 16
+#define TIG_HD_FRAME_FLOATS (8 + TIG_HD_MAX_LAMPS * 4)
 
 // Stores a sprite: its original pixels (w x h, RGBA) and the HD ones (3w x 3h,
 // RGBA). Returns the code of its top-left texel (+1 = next column, +1024 =
@@ -43,7 +46,8 @@ bool tig_hd_toggle(void);
 // until the next call. NULL when there is none. Order 0 = leave alone, 1 = floor
 // (then bits 16-18 tell water, a shore, soft ground). `world` = what to add
 // to a pixel to get its place in the world, and the time; then 4 more: the colour
-// of the veil (fog, smoke) whose brightness is 1 - alpha of the lit frame.
+// of the veil (fog, smoke) whose brightness is 1 - alpha of the lit frame, and
+// how many lamps follow. Bit 31 of the order tells a room with its roof lifted.
 void tig_hd_set_frame(uint32_t* ids, int w, int h, const float* world);
 
 // Records the HD passes. `up` is the upscaled frame (3w x 3h), `lit` the frame

@@ -147,7 +147,7 @@ uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd)
     return (uint32_t)(up->x + 1) | ((uint32_t)(up->y + 1) << 10) | ((uint32_t)up->page << 20);
 }
 
-static float hd_world[8];
+static float hd_world[TIG_HD_FRAME_FLOATS];
 
 void tig_hd_set_frame(uint32_t* ids, int w, int h, const float* world)
 {
@@ -360,7 +360,7 @@ static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline
     SDL_GPUTextureSamplerBinding bind[8];
     struct {
         int32_t size[4];
-        float world[8];
+        float world[TIG_HD_FRAME_FLOATS];
     } uniforms = { { hd_w, hd_h, 0, 0 }, { 0 } };
     memcpy(uniforms.world, hd_world, sizeof(hd_world));
 

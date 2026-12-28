@@ -14,7 +14,8 @@ layout(set = 2, binding = 7) uniform usampler2D u_below; // soft ground texel, a
 layout(std140, set = 3, binding = 0) uniform HdUniforms {
     ivec4 u_size;  // game frame w, h
     vec4 u_world;  // pixel -> world x, y (mod 4096), z = time
-    vec4 u_veil;   // colour of fog and smoke, mean 1
+    vec4 u_veil;   // colour of fog and smoke, mean 1; w = lamps
+    vec4 u_lamp[16]; // xy = flame (frame), z = strength: the lamps inside the house in view
 };
 layout(location = 0) out vec4 frag;
 
@@ -79,6 +80,51 @@ vec2 bend(vec2 w) {
     vec2 b = vec2(noise(w / 128.0, 32.0), noise(w / 128.0 + 13.0, 32.0)) - 0.5;
     b += 0.4 * (vec2(noise(w / 64.0 + 31.0, 64.0), noise(w / 64.0 + 47.0, 64.0)) - 0.5);
     return b * vec2(28.0, 14.0);
+}
+
+// Dust in the light of a lamp indoors. It is drawn here and not in the light
+// pass, where a speck could not be smaller than three screen pixels. Pale,
+// faint and slow: it must never read as sparks. v = place in the world (mod
+// 4096), `cell` divides 4096, `size` in game pixels.
+float dust_layer(vec2 v, float cell, float size, float seed, vec2 drift) {
+    vec2 at = (v + drift * u_world.z) / cell;
+    vec2 base = floor(at - 0.5);
+    float per = 4096.0 / cell;
+    float sum = 0.0;
+    for (int k = 0; k < 4; k++) {
+        vec2 c = base + vec2(float(k & 1), float(k >> 1));
+        float a = hash(c + seed, per);
+        float b = hash(c + seed + 57.0, per);
+        float e = hash(c + seed + 113.0, per);
+        // Every speck wanders on its own slow loop within the drift.
+        vec2 o = vec2(a, b) + 0.24 * vec2(sin(u_world.z * (0.15 + 0.25 * b) + a * 40.0), sin(u_world.z * (0.12 + 0.22 * a) + b * 40.0));
+        vec2 d = (at - c - o) * cell;
+        float s = size * (0.75 + 0.5 * e);
+        // Unequal, and mostly dim; each comes and goes over many seconds.
+        float bright = (0.12 + 0.88 * e * e * e) * (0.55 + 0.45 * sin(u_world.z * (0.1 + 0.15 * b) + e * 60.0));
+        sum += exp(-dot(d, d) / (2.0 * s * s)) * bright;
+    }
+    return sum;
+}
+vec3 dust(vec2 at) {
+    float beam = 0.0;
+    for (int i = 0; i < int(u_veil.w); i++) {
+        // Beside and below the flame, where the light falls.
+        vec2 d = (at - u_lamp[i].xy - vec2(0.0, 12.0)) / vec2(70.0, 56.0);
+        beam += u_lamp[i].z * exp(-dot(d, d) * 1.5);
+    }
+    if (beam < 0.02) return vec3(0.0);
+    vec2 v = at + u_world.xy;
+    // The air moves in slow strands: thick here, clear there.
+    vec2 w = v / 64.0;
+    vec2 warp = vec2(noise(w + vec2(u_world.z * 0.03, 0.0), 64.0), noise(w + 17.0 - vec2(0.0, u_world.z * 0.025), 64.0));
+    float strand = smoothstep(0.35, 0.75, noise(v / 32.0 + warp * 1.6 + vec2(u_world.z * 0.02, -u_world.z * 0.03), 128.0));
+    float sum = dust_layer(v, 8.0, 0.36, 0.0, vec2(-0.9, 1.3)) * 0.65
+        + dust_layer(v, 16.0, 0.48, 9.0, vec2(1.2, -0.8)) * 0.62
+        + dust_layer(v, 64.0, 2.2, 21.0, vec2(2.2, 1.6)) * 0.13;
+    // The finest of it is only a haze; a little noise keeps it from banding.
+    float haze = 0.05 * strand + (hash(at * 3.0, 4096.0) - 0.5) / 255.0;
+    return vec3(1.0, 0.92, 0.78) * min(beam, 1.0) * ((0.12 + 0.88 * strand) * sum + haze);
 }
 
 void main() {
@@ -169,5 +215,7 @@ void main() {
         res = mix(res, own.rgb, own.a);
     }
     res = mix(res, front.rgb, front.a);
+    // Rooms only (top bit, lit_snapshot).
+    if (u_veil.w > 0.0 && (texelFetch(u_id, p, 0).g >> 31) != 0u) res += dust((vec2(p3) + 0.5) / 3.0);
     frag = vec4(res, 1.0);
 }
