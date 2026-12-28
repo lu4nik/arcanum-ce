@@ -367,6 +367,11 @@ typedef struct ObjectSlide {
     int dy;
     tig_timestamp_t start;
     int duration;
+    // The pose belongs to the end of the step, so it changes halfway there:
+    // with the new pose from the start the feet always run ahead of the body.
+    tig_art_id_t shown_aid; // Pose it is drawn with.
+    tig_art_id_t next_aid; // Pose the game has set.
+    tig_timestamp_t next_at; // When to show it.
 } ObjectSlide;
 
 static ObjectSlide object_slides[SLIDE_MAX];
@@ -380,6 +385,19 @@ static ObjectSlide* object_slide_find(int64_t obj)
         }
     }
     return NULL;
+}
+
+static bool object_art_palette_differs(tig_art_id_t a, tig_art_id_t b);
+
+// The art to draw the object with.
+static tig_art_id_t object_slide_aid(int64_t obj)
+{
+    tig_art_id_t aid = obj_field_int32_get(obj, OBJ_F_CURRENT_AID);
+    ObjectSlide* slide = object_slides_cnt != 0 ? object_slide_find(obj) : NULL;
+    if (slide == NULL || slide->shown_aid == aid || object_art_palette_differs(slide->shown_aid, aid)) {
+        return aid;
+    }
+    return slide->shown_aid;
 }
 
 static void object_slide_offset(int64_t obj, int* dx, int* dy)
@@ -442,6 +460,8 @@ static void object_slide_moved(int64_t obj, int64_t loc, int offset_x, int offse
         slide = &(object_slides[object_slides_cnt++]);
         memset(slide, 0, sizeof(*slide));
         slide->obj = obj;
+        slide->shown_aid = obj_field_int32_get(obj, OBJ_F_CURRENT_AID);
+        slide->next_aid = slide->shown_aid;
     }
 
     slide->dx += (int)move_x;
@@ -458,12 +478,16 @@ static void object_slide_moved(int64_t obj, int64_t loc, int offset_x, int offse
 
 static void object_slide_ping(void)
 {
-    static int trace = -1;
+    static SDL_IOStream* trace;
+    static bool trace_opened;
     TigRect rect;
     tig_timestamp_t now;
 
-    if (trace == -1) {
-        trace = SDL_getenv("ARCANUM_SLIDE_TRACE") != NULL;
+    if (!trace_opened) {
+        // Testing aid: where the player is and is drawn, one line per frame.
+        const char* path = SDL_getenv("ARCANUM_SLIDE_TRACE");
+        trace_opened = true;
+        trace = path != NULL ? SDL_IOFromFile(path, "w") : NULL;
     }
 
     tig_timer_now(&now);
@@ -480,22 +504,37 @@ static void object_slide_ping(void)
         left = SDL_clamp(left, 0.0f, 1.0f);
         int dx = (int)SDL_lroundf(slide->from_x * left);
         int dy = (int)SDL_lroundf(slide->from_y * left);
-        if (dx != slide->dx || dy != slide->dy) {
+
+        tig_art_id_t shown = slide->shown_aid;
+        tig_art_id_t aid = obj_field_int32_get(slide->obj, OBJ_F_CURRENT_AID);
+        if (aid != slide->next_aid) {
+            shown = slide->next_aid;
+            slide->next_aid = aid;
+            slide->next_at = slide->start + slide->duration / 2;
+        }
+        if ((int)(now - slide->next_at) >= 0 || !object_slide_enabled) {
+            shown = slide->next_aid;
+        }
+
+        if (dx != slide->dx || dy != slide->dy || shown != slide->shown_aid) {
             object_get_rect(slide->obj, 0x7, &rect);
             object_iso_invalidate_rect(&rect);
+            slide->shown_aid = shown;
             slide->dx = dx;
             slide->dy = dy;
             object_get_rect(slide->obj, 0x7, &rect);
             object_iso_invalidate_rect(&rect);
         }
-        if (trace && player_is_local_pc_obj(slide->obj)) {
+        if (trace != NULL && player_is_local_pc_obj(slide->obj)) {
             int64_t x;
             int64_t y;
             location_xy(obj_field_int64_get(slide->obj, OBJ_F_LOCATION), &x, &y);
             x += obj_field_int32_get(slide->obj, OBJ_F_OFFSET_X);
             y += obj_field_int32_get(slide->obj, OBJ_F_OFFSET_Y);
-            tig_debug_printf("Slide: %u logical %d %d drawn %d %d dur %d\n",
-                (unsigned int)now, (int)x, (int)y, (int)x + dx, (int)y + dy, slide->duration);
+            SDL_IOprintf(trace, "%u logical %d %d drawn %d %d dur %d pose %d/%d anim %d/%d\n",
+                (unsigned int)now, (int)x, (int)y, (int)x + dx, (int)y + dy, slide->duration,
+                tig_art_id_frame_get(slide->shown_aid), tig_art_id_frame_get(aid),
+                tig_art_id_anim_get(slide->shown_aid), tig_art_id_anim_get(aid));
         }
         // Kept for a while after it stops, to time the next step.
         if (since > 300 || !object_slide_enabled) {
@@ -2307,7 +2346,7 @@ void object_get_rect(int64_t obj, unsigned int flags, TigRect* rect)
         return;
     }
 
-    if (tig_art_frame_data(obj_field_int32_get(obj, OBJ_F_CURRENT_AID), &art_frame_data) != TIG_OK) {
+    if (tig_art_frame_data(object_slide_aid(obj), &art_frame_data) != TIG_OK) {
         rect->x = 0;
         rect->y = 0;
         rect->width = 0;
@@ -5017,7 +5056,7 @@ void object_setup_blit(int64_t obj, TigArtBlitInfo* blit_info)
         blit_info->flags = render_flags & ~(ORF_01000000 | ORF_02000000 | ORF_04000000 | ORF_08000000 | ORF_10000000 | ORF_20000000 | ORF_40000000 | ORF_80000000);
     }
 
-    blit_info->art_id = obj_field_int32_get(obj, OBJ_F_CURRENT_AID);
+    blit_info->art_id = object_slide_aid(obj);
     if (tig_art_type(blit_info->art_id) == TIG_ART_TYPE_EYE_CANDY
         && tig_art_eye_candy_id_translucency_get(blit_info->art_id)) {
         blit_info->flags |= TIG_ART_BLT_BLEND_ADD;
@@ -5118,6 +5157,11 @@ void object_flush_pending_blits(void)
             lit25d_blit(&(object_pending_blits[index].blit_info),
                 object_pending_blits[index].lit_anchor_y,
                 object_pending_blits[index].lit_cls);
+        } else if (lit25d_active()
+            && (object_pending_blits[index].blit_info.flags & (TIG_ART_BLT_BLEND_ADD | TIG_ART_BLT_BLEND_SUB | TIG_ART_BLT_BLEND_ALPHA_ANY)) == 0) {
+            // Things lying flat (manholes, grates, bodies) are lit as floor,
+            // but show their own HD pixels, not the floor's.
+            lit25d_hd_mark(&(object_pending_blits[index].blit_info));
         }
     }
 
