@@ -53,6 +53,7 @@ static SDL_GPUTransferBuffer* hd_id_up;
 static int hd_w;
 static int hd_h;
 static bool hd_failed;
+static bool hd_enabled = true;
 
 // All pages have been used once; the caller picks the next one.
 static bool hd_wrapped;
@@ -91,6 +92,11 @@ void tig_hd_reset(void)
 bool tig_hd_has_sprites(void)
 {
     return hd_count > 0;
+}
+
+bool tig_hd_wanted(void)
+{
+    return hd_enabled && hd_count > 0;
 }
 
 uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd)
@@ -390,8 +396,6 @@ static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline
     SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
     SDL_EndGPURenderPass(rp);
 }
-
-static bool hd_enabled = true;
 
 bool tig_hd_toggle(void)
 {

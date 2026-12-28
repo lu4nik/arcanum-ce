@@ -41,6 +41,8 @@ int tig_hd_page(void);
 // Forgets all sprites.
 void tig_hd_reset(void);
 bool tig_hd_has_sprites(void);
+// The next frame will show some.
+bool tig_hd_wanted(void);
 
 // Shows the old picture instead, or the HD one again; returns the new state.
 bool tig_hd_toggle(void);

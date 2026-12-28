@@ -23,6 +23,11 @@
 #include <d3dcompiler.h>
 #endif
 
+#if defined(_M_X64) || defined(__SSE2__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#define LIT_SSE2 1
+#include <emmintrin.h>
+#endif
+
 #include "lit25d_shaders.h"
 
 static int lit_mode;
@@ -205,6 +210,8 @@ static SDL_GPUGraphicsPipeline* lit_pipeline(SDL_GPUShader* vs, SDL_GPUShader* f
     return SDL_CreateGPUGraphicsPipeline(lit_device, &info);
 }
 
+static bool lit_snap_ready[2]; // lit_snap (below) is filled for that frame
+
 static void lit_release(void)
 {
     if (lit_device == NULL) {
@@ -225,6 +232,8 @@ static void lit_release(void)
         }
     }
     lit_w = lit_h = lit_gw = lit_gh = 0;
+    // Those are of the old size.
+    lit_snap_ready[0] = lit_snap_ready[1] = false;
 }
 
 static SDL_GPUTexture* lit_texture(SDL_GPUTextureFormat format, int w, int h, bool target)
@@ -371,54 +380,95 @@ static bool lit_targets(int w, int h, int gw, int gh)
 // top byte, which carries character normals). The shader used to walk down
 // up to 100 texels per wall pixel, and repeat that for up to 48 neighbouring
 // columns when the walk failed: ~9 ms of GPU time on an M4 Max in a cave.
-// Here it is one bottom-up sweep into a byte map, then a plain top-down copy.
+// Here it is one bottom-up sweep that keeps the distances of a single row.
+//
+// One row: `down` holds the distances of the row below (255 = unknown) and
+// gets those of this one.
+static void lit_wall_base_row(uint32_t* d, const uint32_t* s, uint8_t* down, int w)
+{
+    int x = 0;
+
+#ifdef LIT_SSE2
+    const __m128i ones = _mm_set1_epi8(1);
+    const __m128i unknown = _mm_set1_epi8(-1);
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i low4 = _mm_set1_epi32(15);
+    const __m128i wall = _mm_set1_epi8(3);
+    const __m128i far_most = _mm_set1_epi32((int)0xC7C7C7C7u); // 199 in every byte
+    const __m128i keep = _mm_set1_epi32((int)0x80FFFFFFu);
+
+    for (; x + 16 <= w; x += 16) {
+        __m128i p[4];
+        __m128i c[4];
+        for (int i = 0; i < 4; i++) {
+            p[i] = _mm_loadu_si128((const __m128i*)(s + x + i * 4));
+            c[i] = _mm_and_si128(_mm_srli_epi32(p[i], 16), low4);
+        }
+        __m128i cls = _mm_packus_epi16(_mm_packs_epi32(c[0], c[1]), _mm_packs_epi32(c[2], c[3]));
+        __m128i is_wall = _mm_cmpeq_epi8(cls, wall);
+        __m128i below = _mm_loadu_si128((const __m128i*)(down + x));
+        __m128i known = _mm_and_si128(is_wall, _mm_cmpeq_epi8(_mm_min_epu8(below, far_most), below));
+        __m128i dist = _mm_or_si128(_mm_and_si128(known, _mm_add_epi8(below, ones)), _mm_andnot_si128(known, unknown));
+        dist = _mm_andnot_si128(_mm_cmpeq_epi8(cls, zero), dist);
+        _mm_storeu_si128((__m128i*)(down + x), dist);
+
+        // (dist + 1) / 2 of the walls that know it, 0 elsewhere.
+        __m128i dn = _mm_and_si128(known, _mm_avg_epu8(dist, zero));
+        __m128i dn_lo = _mm_unpacklo_epi8(zero, dn);
+        __m128i dn_hi = _mm_unpackhi_epi8(zero, dn);
+        __m128i m_lo = _mm_unpacklo_epi8(is_wall, is_wall);
+        __m128i m_hi = _mm_unpackhi_epi8(is_wall, is_wall);
+        __m128i top[4] = {
+            _mm_unpacklo_epi16(zero, dn_lo),
+            _mm_unpackhi_epi16(zero, dn_lo),
+            _mm_unpacklo_epi16(zero, dn_hi),
+            _mm_unpackhi_epi16(zero, dn_hi),
+        };
+        __m128i mask[4] = {
+            _mm_unpacklo_epi16(m_lo, m_lo),
+            _mm_unpackhi_epi16(m_lo, m_lo),
+            _mm_unpacklo_epi16(m_hi, m_hi),
+            _mm_unpackhi_epi16(m_hi, m_hi),
+        };
+        for (int i = 0; i < 4; i++) {
+            __m128i q = _mm_andnot_si128(_mm_andnot_si128(keep, mask[i]), p[i]);
+            _mm_storeu_si128((__m128i*)(d + x + i * 4), _mm_or_si128(q, top[i]));
+        }
+    }
+#endif
+
+    for (; x < w; x++) {
+        uint32_t p = s[x];
+        uint32_t cls = (p >> 16) & 15u;
+        down[x] = cls == 0u ? 0 : (cls == 3u && down[x] < 200 ? (uint8_t)(down[x] + 1) : 255);
+        if (cls == 3u) {
+            // Top byte of wall pixels: bit 7 = under a faded roof (kept),
+            // bits 0-6 = how far down the floor is, in steps of 2 px.
+            uint32_t dn = down[x] == 255 ? 0u : ((uint32_t)down[x] + 1u) / 2u;
+            p = (p & 0x80FFFFFFu) | (dn << 24);
+        }
+        d[x] = p;
+    }
+}
+
 static void lit_wall_base(uint32_t* dst, const uint32_t* src, int pitch_px, int w, int h)
 {
     static uint8_t* down;
     static size_t down_size;
-    size_t need = (size_t)w * (size_t)h;
 
-    if (down_size < need) {
-        uint8_t* p = (uint8_t*)SDL_realloc(down, need);
+    if (down_size < (size_t)w) {
+        uint8_t* p = (uint8_t*)SDL_realloc(down, (size_t)w);
         if (p == NULL) {
             return;
         }
         down = p;
-        down_size = need;
+        down_size = (size_t)w;
     }
 
-    // Bottom row: nothing known below it. 255 = unknown.
-    {
-        const uint32_t* s = src + (size_t)(h - 1) * (size_t)pitch_px;
-        uint8_t* o = down + (size_t)(h - 1) * (size_t)w;
-        for (int x = 0; x < w; x++) {
-            o[x] = ((s[x] >> 16) & 15u) == 0u ? 0 : 255;
-        }
-    }
-    for (int y = h - 2; y >= 0; y--) {
-        const uint32_t* s = src + (size_t)y * (size_t)pitch_px;
-        const uint8_t* b = down + (size_t)(y + 1) * (size_t)w;
-        uint8_t* o = down + (size_t)y * (size_t)w;
-        for (int x = 0; x < w; x++) {
-            uint32_t cls = (s[x] >> 16) & 15u;
-            o[x] = cls == 0u ? 0 : (cls == 3u && b[x] < 200 ? (uint8_t)(b[x] + 1) : 255);
-        }
-    }
-
-    for (int y = 0; y < h; y++) {
-        const uint32_t* s = src + (size_t)y * (size_t)pitch_px;
-        const uint8_t* o = down + (size_t)y * (size_t)w;
-        uint32_t* d = dst + (size_t)y * (size_t)w;
-        for (int x = 0; x < w; x++) {
-            uint32_t p = s[x];
-            if (((p >> 16) & 15u) == 3u) {
-                // Top byte of wall pixels: bit 7 = under a faded roof (kept),
-                // bits 0-6 = how far down the floor is, in steps of 2 px.
-                uint32_t dn = o[x] == 255 ? 0u : ((uint32_t)o[x] + 1u) / 2u;
-                p = (p & 0x80FFFFFFu) | (dn << 24);
-            }
-            d[x] = p;
-        }
+    // Nothing is known below the bottom row.
+    memset(down, 255, (size_t)w);
+    for (int y = h - 1; y >= 0; y--) {
+        lit_wall_base_row(dst + (size_t)y * (size_t)w, src + (size_t)y * (size_t)pitch_px, down, w);
     }
 }
 
@@ -788,6 +838,78 @@ static uint32_t* lit_snap[2];
 static size_t lit_snap_size[2];
 static float lit_snap_world[2][TIG_HD_FRAME_FLOATS];
 
+// One row of (texel, depth order) pairs.
+static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id, int n, int origin_y)
+{
+    int x = 0;
+
+#ifdef LIT_SSE2
+    const __m128i zero = _mm_setzero_si128();
+    const __m128i one = _mm_set1_epi32(1);
+    const __m128i low4 = _mm_set1_epi32(15);
+    const __m128i roof = _mm_set1_epi32(TIG_LIT25D_CLASS_ROOF);
+    const __m128i roof_order = _mm_set1_epi32(60000);
+    const __m128i origin = _mm_set1_epi16((short)(uint16_t)(uint32_t)origin_y);
+    const __m128i anchor_min = _mm_set1_epi16(-16000);
+    const __m128i anchor_max = _mm_set1_epi16(16000);
+    const __m128i anchor_add = _mm_set1_epi16(16002);
+    const __m128i low16 = _mm_set1_epi32(0xFFFF);
+    const __m128i water = _mm_set1_epi32(3 << 16);
+    const __m128i soft = _mm_set1_epi32(1 << 18);
+    const __m128i top = _mm_set1_epi32((int)0x80000000u);
+
+    for (; x + 4 <= n; x += 4) {
+        __m128i p = _mm_loadu_si128((const __m128i*)(g + x));
+        __m128i cls = _mm_and_si128(_mm_srli_epi32(p, TIG_LIT25D_CLASS_SHIFT), low4);
+        __m128i is_floor = _mm_cmpeq_epi32(cls, zero);
+        __m128i is_roof = _mm_cmpeq_epi32(cls, roof);
+        __m128i is_none = _mm_cmpeq_epi32(cls, low4);
+
+        __m128i anchor = _mm_add_epi16(p, origin);
+        anchor = _mm_min_epi16(_mm_max_epi16(anchor, anchor_min), anchor_max);
+        __m128i order = _mm_and_si128(_mm_add_epi16(anchor, anchor_add), low16);
+
+        __m128i floor_order = _mm_or_si128(one,
+            _mm_or_si128(_mm_and_si128(_mm_srli_epi32(p, 5), water),
+                _mm_and_si128(_mm_srli_epi32(p, 6), soft)));
+
+        // Inside a room with its roof lifted: bit 20 of floors, 21 of the rest.
+        __m128i lifted = _mm_or_si128(_mm_and_si128(is_floor, _mm_slli_epi32(p, 11)),
+            _mm_andnot_si128(is_floor, _mm_slli_epi32(p, 10)));
+        lifted = _mm_and_si128(lifted, top);
+
+        order = _mm_or_si128(_mm_and_si128(is_floor, floor_order), _mm_andnot_si128(is_floor, order));
+        order = _mm_or_si128(order, lifted);
+        order = _mm_or_si128(_mm_and_si128(is_roof, roof_order), _mm_andnot_si128(is_roof, order));
+        order = _mm_andnot_si128(is_none, order);
+        __m128i code = _mm_andnot_si128(is_none, _mm_loadu_si128((const __m128i*)(id + x)));
+
+        _mm_storeu_si128((__m128i*)(d + x * 2), _mm_unpacklo_epi32(code, order));
+        _mm_storeu_si128((__m128i*)(d + x * 2 + 4), _mm_unpackhi_epi32(code, order));
+    }
+#endif
+
+    for (; x < n; x++) {
+        uint32_t order = 0;
+        uint32_t cls = (g[x] >> TIG_LIT25D_CLASS_SHIFT) & 15u;
+        if (cls == 0) {
+            order = 1 | (((g[x] >> 21) & 3u) << 16) | (((g[x] >> 24) & 1u) << 18);
+        } else if (cls == TIG_LIT25D_CLASS_ROOF) {
+            order = 60000;
+        } else if (cls != 15) {
+            int anchor = (int16_t)(uint16_t)((g[x] & 0xFFFFu) + (uint32_t)origin_y);
+            order = (uint32_t)(SDL_clamp(anchor, -16000, 16000) + 16002);
+        }
+        uint32_t code = order != 0 ? id[x] : 0;
+        // Inside a room with its roof lifted.
+        if (cls != 15 && cls != TIG_LIT25D_CLASS_ROOF && ((g[x] >> (cls == 0 ? 20 : 21)) & 1u) != 0) {
+            order |= 0x80000000u;
+        }
+        d[x * 2] = code;
+        d[x * 2 + 1] = order;
+    }
+}
+
 static void lit_snapshot(int slot, int w, int h)
 {
     size_t need = (size_t)w * (size_t)h * 12;
@@ -863,16 +985,18 @@ static void lit_snapshot(int slot, int w, int h)
     // Mist; the factory quarter always has a little.
     lit_snap_world[slot][TIG_HD_FLAMES_AT + 3] = lit_snap_world[slot][TIG_HD_FLAMES_AT + 1] * SDL_max(lit_frame.mist, 0.3f * lit_frame.smog);
 
+    // Nobody looks at it while the HD picture is off.
+    lit_snap_ready[slot] = false;
+    if (lit_frame.hdid == NULL || !tig_hd_wanted()) {
+        return;
+    }
+
     if (lit_snap_size[slot] != need) {
         SDL_free(lit_snap[slot]);
         lit_snap[slot] = (uint32_t*)SDL_malloc(need);
         lit_snap_size[slot] = lit_snap[slot] != NULL ? need : 0;
     }
     if (lit_snap[slot] == NULL) {
-        return;
-    }
-    if (lit_frame.hdid == NULL) {
-        SDL_memset(lit_snap[slot], 0, need);
         return;
     }
     for (int y = 0; y < h; y++) {
@@ -887,31 +1011,25 @@ static void lit_snapshot(int slot, int w, int h)
         const uint32_t* g = lit_frame.gbuf + (size_t)gy * (size_t)lit_frame.gbuf_pitch;
         const uint32_t* id = lit_frame.hdid + (size_t)gy * (size_t)lit_frame.gbuf_pitch;
         const uint32_t* below = lit_frame.hdground != NULL ? lit_frame.hdground + (size_t)gy * (size_t)lit_frame.gbuf_pitch : NULL;
-        for (int x = 0; x < w; x++) {
-            int gx = x - lit_frame.x;
-            ground[x] = below != NULL && gx >= 0 && gx < lit_frame.width ? below[gx] : 0;
-            uint32_t order = 0;
-            uint32_t code = 0;
-            if (gx >= 0 && gx < lit_frame.width) {
-                uint32_t cls = (g[gx] >> TIG_LIT25D_CLASS_SHIFT) & 15u;
-                if (cls == 0) {
-                    order = 1 | (((g[gx] >> 21) & 3u) << 16) | (((g[gx] >> 24) & 1u) << 18);
-                } else if (cls == TIG_LIT25D_CLASS_ROOF) {
-                    order = 60000;
-                } else if (cls != 15) {
-                    int anchor = (int16_t)(uint16_t)((g[gx] & 0xFFFFu) + (uint32_t)lit_frame.origin_y);
-                    order = (uint32_t)(SDL_clamp(anchor, -16000, 16000) + 16002);
-                }
-                code = order != 0 ? id[gx] : 0;
-                // Inside a room with its roof lifted.
-                if (cls != 15 && cls != TIG_LIT25D_CLASS_ROOF && ((g[gx] >> (cls == 0 ? 20 : 21)) & 1u) != 0) {
-                    order |= 0x80000000u;
-                }
-            }
-            d[x * 2] = code;
-            d[x * 2 + 1] = order;
+        // The part of the row the G-buffer covers.
+        int x0 = SDL_clamp(lit_frame.x, 0, w);
+        int x1 = SDL_clamp(lit_frame.x + lit_frame.width, x0, w);
+        SDL_memset(d, 0, (size_t)x0 * 8);
+        SDL_memset(ground, 0, (size_t)x0 * 4);
+        SDL_memset(d + (size_t)x1 * 2, 0, (size_t)(w - x1) * 8);
+        SDL_memset(ground + x1, 0, (size_t)(w - x1) * 4);
+        if (x0 == x1) {
+            continue;
         }
+        int gx = x0 - lit_frame.x;
+        if (below != NULL) {
+            memcpy(ground + x0, below + gx, (size_t)(x1 - x0) * 4);
+        } else {
+            SDL_memset(ground + x0, 0, (size_t)(x1 - x0) * 4);
+        }
+        lit_snapshot_row(d + (size_t)x0 * 2, g + gx, id + gx, x1 - x0, lit_frame.origin_y);
     }
+    lit_snap_ready[slot] = true;
 }
 
 bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint32_t* dst, int dst_pitch_px)
@@ -1033,7 +1151,7 @@ bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint3
         }
         show = prev;
     }
-    tig_hd_set_frame(lit_snap[show], w, h, lit_snap_world[show]);
+    tig_hd_set_frame(lit_snap_ready[show] ? lit_snap[show] : NULL, w, h, lit_snap_world[show]);
     SDL_WaitForGPUFences(lit_device, true, &lit_fence[show], 1);
     SDL_ReleaseGPUFence(lit_device, lit_fence[show]);
     lit_fence[show] = NULL;
