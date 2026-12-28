@@ -65,6 +65,7 @@ typedef struct TigLit25dCandle {
 typedef struct TigLit25dFrame {
     const uint32_t* gbuf;
     int gbuf_pitch; // in pixels
+    const uint32_t* hdid; // same layout: the HD sprite texel each pixel shows (tig/hd_sprites.h), or NULL
     int x; // where the G-buffer (iso window) sits on screen
     int y;
     int width;
@@ -106,8 +107,11 @@ void tig_lit25d_set_hd_atlas(const uint8_t* rgba, int w, int h, int layers);
 
 // Redraws HD floor in an upscaled copy of the last lit frame (in place).
 // `scale` is the upscale factor; rects in game pixels are left alone (UI).
-bool tig_lit25d_has_hd(void);
 void tig_lit25d_hd_apply(uint32_t* frame, int pitch_px, int w, int h, int scale, const void* keep_rects, int num_keep_rects);
+
+struct SDL_GPUDevice;
+struct SDL_GPUShader;
+struct SDL_GPUShader* tig_lit25d_make_shader(struct SDL_GPUDevice* device, const char* name, const char* msl, const char* hlsl, bool vertex, int num_samplers);
 
 // Releases the GPU device and its resources.
 void tig_lit25d_exit(void);

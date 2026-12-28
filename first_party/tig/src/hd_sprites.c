@@ -1,0 +1,387 @@
+#include "tig/hd_sprites.h"
+
+#include <string.h>
+
+#include "tig/lit25d.h"
+#include "tig/window.h"
+
+#include "lit25d_shaders.h"
+
+#define HD_PAGE 1024
+#define HD_PAGES 12
+
+typedef struct HdUpload {
+    int page;
+    int x;
+    int y;
+    int w;
+    int h;
+    uint8_t* orig;
+    uint8_t* hd;
+    struct HdUpload* next;
+} HdUpload;
+
+// Shelf packer, one page at a time.
+static int hd_page;
+static int hd_shelf_x;
+static int hd_shelf_y;
+static int hd_shelf_h;
+static int hd_count;
+static HdUpload* hd_uploads;
+static HdUpload** hd_uploads_tail = &hd_uploads;
+
+static uint32_t* hd_ids;
+static int hd_ids_w;
+static int hd_ids_h;
+
+static SDL_GPUDevice* hd_device;
+static SDL_GPUGraphicsPipeline* hd_light_pipeline;
+static SDL_GPUGraphicsPipeline* hd_pipeline;
+static SDL_GPUSampler* hd_sampler;
+static SDL_GPUTexture* hd_orig_tex;
+static SDL_GPUTexture* hd_hd_tex;
+static SDL_GPUTexture* hd_id_tex;
+static SDL_GPUTexture* hd_ratio_tex;
+static SDL_GPUTexture* hd_out_tex;
+static SDL_GPUTransferBuffer* hd_id_up;
+static int hd_w;
+static int hd_h;
+static bool hd_failed;
+
+static void hd_drop_uploads(void)
+{
+    while (hd_uploads != NULL) {
+        HdUpload* next = hd_uploads->next;
+        SDL_free(hd_uploads->orig);
+        SDL_free(hd_uploads->hd);
+        SDL_free(hd_uploads);
+        hd_uploads = next;
+    }
+    hd_uploads_tail = &hd_uploads;
+}
+
+void tig_hd_reset(void)
+{
+    hd_drop_uploads();
+    hd_page = hd_shelf_x = hd_shelf_y = hd_shelf_h = hd_count = 0;
+}
+
+bool tig_hd_has_sprites(void)
+{
+    return hd_count > 0;
+}
+
+uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd)
+{
+    // One empty texel all around: outlines are read one game pixel past the
+    // sprite's own box.
+    int gw = w + 2;
+    int gh = h + 2;
+
+    if (w <= 0 || h <= 0 || w > TIG_HD_MAX_SIDE || h > TIG_HD_MAX_SIDE || hd_failed) {
+        return 0;
+    }
+    if (hd_shelf_x + gw > HD_PAGE) {
+        hd_shelf_x = 0;
+        hd_shelf_y += hd_shelf_h;
+        hd_shelf_h = 0;
+    }
+    if (hd_shelf_y + gh > HD_PAGE) {
+        if (hd_page + 1 >= HD_PAGES) {
+            return 0;
+        }
+        hd_page++;
+        hd_shelf_x = hd_shelf_y = hd_shelf_h = 0;
+    }
+
+    HdUpload* up = (HdUpload*)SDL_calloc(1, sizeof(*up));
+    if (up == NULL) {
+        return 0;
+    }
+    up->orig = (uint8_t*)SDL_calloc((size_t)gw * (size_t)gh, 4);
+    up->hd = (uint8_t*)SDL_calloc((size_t)gw * (size_t)gh * 9, 4);
+    if (up->orig == NULL || up->hd == NULL) {
+        SDL_free(up->orig);
+        SDL_free(up->hd);
+        SDL_free(up);
+        return 0;
+    }
+    for (int y = 0; y < h; y++) {
+        memcpy(up->orig + ((size_t)(y + 1) * gw + 1) * 4, orig + (size_t)y * w * 4, (size_t)w * 4);
+    }
+    for (int y = 0; y < h * 3; y++) {
+        memcpy(up->hd + ((size_t)(y + 3) * gw * 3 + 3) * 4, hd + (size_t)y * w * 3 * 4, (size_t)w * 3 * 4);
+    }
+    up->page = hd_page;
+    up->x = hd_shelf_x;
+    up->y = hd_shelf_y;
+    up->w = gw;
+    up->h = gh;
+    *hd_uploads_tail = up;
+    hd_uploads_tail = &up->next;
+
+    hd_shelf_x += gw;
+    if (gh > hd_shelf_h) {
+        hd_shelf_h = gh;
+    }
+    hd_count++;
+    return (uint32_t)(up->x + 1) | ((uint32_t)(up->y + 1) << 10) | ((uint32_t)up->page << 20);
+}
+
+void tig_hd_set_frame(uint32_t* ids, int w, int h)
+{
+    hd_ids = ids;
+    hd_ids_w = w;
+    hd_ids_h = h;
+}
+
+static SDL_GPUTexture* hd_texture(SDL_GPUTextureFormat format, int w, int h, int layers, bool target)
+{
+    SDL_GPUTextureCreateInfo info;
+
+    SDL_zero(info);
+    info.type = layers > 0 ? SDL_GPU_TEXTURETYPE_2D_ARRAY : SDL_GPU_TEXTURETYPE_2D;
+    info.format = format;
+    info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | (target ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
+    info.width = (Uint32)w;
+    info.height = (Uint32)h;
+    info.layer_count_or_depth = (Uint32)(layers > 0 ? layers : 1);
+    info.num_levels = 1;
+    return SDL_CreateGPUTexture(hd_device, &info);
+}
+
+static SDL_GPUGraphicsPipeline* hd_make_pipeline(SDL_GPUShader* vs, SDL_GPUShader* fs, SDL_GPUTextureFormat format)
+{
+    SDL_GPUColorTargetDescription target;
+    SDL_GPUGraphicsPipelineCreateInfo info;
+
+    if (vs == NULL || fs == NULL) {
+        return NULL;
+    }
+    SDL_zero(target);
+    target.format = format;
+    SDL_zero(info);
+    info.vertex_shader = vs;
+    info.fragment_shader = fs;
+    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    info.target_info.color_target_descriptions = &target;
+    info.target_info.num_color_targets = 1;
+    return SDL_CreateGPUGraphicsPipeline(hd_device, &info);
+}
+
+static bool hd_init(SDL_GPUDevice* device)
+{
+    if (hd_device == device) {
+        return true;
+    }
+    if (hd_device != NULL || hd_failed) {
+        return false;
+    }
+    hd_device = device;
+
+    SDL_GPUShader* vs = tig_lit25d_make_shader(device, "lit25d_vert", lit25d_vert_msl, lit25d_vert_hlsl, true, 0);
+    SDL_GPUShader* light = tig_lit25d_make_shader(device, "hdsprite_light", hdsprite_light_msl, hdsprite_light_hlsl, false, 3);
+    SDL_GPUShader* fs = tig_lit25d_make_shader(device, "hdsprite", hdsprite_msl, hdsprite_hlsl, false, 4);
+    hd_light_pipeline = hd_make_pipeline(vs, light, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+    hd_pipeline = hd_make_pipeline(vs, fs, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM);
+    if (vs != NULL) SDL_ReleaseGPUShader(device, vs);
+    if (light != NULL) SDL_ReleaseGPUShader(device, light);
+    if (fs != NULL) SDL_ReleaseGPUShader(device, fs);
+
+    SDL_GPUSamplerCreateInfo sampler;
+    SDL_zero(sampler);
+    sampler.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sampler.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sampler.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    hd_sampler = SDL_CreateGPUSampler(device, &sampler);
+    hd_orig_tex = hd_texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, HD_PAGE, HD_PAGE, HD_PAGES, false);
+    hd_hd_tex = hd_texture(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, HD_PAGE * 3, HD_PAGE * 3, HD_PAGES, false);
+
+    if (hd_light_pipeline == NULL || hd_pipeline == NULL || hd_sampler == NULL || hd_orig_tex == NULL || hd_hd_tex == NULL) {
+        SDL_Log("HD sprites: %s", SDL_GetError());
+        tig_hd_exit(device);
+        hd_failed = true;
+        return false;
+    }
+    SDL_Log("HD sprites: ready (%s)", SDL_GetGPUDeviceDriver(device));
+    return true;
+}
+
+void tig_hd_exit(SDL_GPUDevice* device)
+{
+    if (hd_device == NULL || hd_device != device) {
+        return;
+    }
+    SDL_GPUTexture** textures[] = { &hd_orig_tex, &hd_hd_tex, &hd_id_tex, &hd_ratio_tex, &hd_out_tex };
+    for (size_t i = 0; i < SDL_arraysize(textures); i++) {
+        if (*textures[i] != NULL) {
+            SDL_ReleaseGPUTexture(device, *textures[i]);
+            *textures[i] = NULL;
+        }
+    }
+    if (hd_id_up != NULL) SDL_ReleaseGPUTransferBuffer(device, hd_id_up);
+    if (hd_light_pipeline != NULL) SDL_ReleaseGPUGraphicsPipeline(device, hd_light_pipeline);
+    if (hd_pipeline != NULL) SDL_ReleaseGPUGraphicsPipeline(device, hd_pipeline);
+    if (hd_sampler != NULL) SDL_ReleaseGPUSampler(device, hd_sampler);
+    hd_id_up = NULL;
+    hd_light_pipeline = hd_pipeline = NULL;
+    hd_sampler = NULL;
+    hd_w = hd_h = 0;
+    hd_device = NULL;
+}
+
+static bool hd_targets(int w, int h)
+{
+    if (w == hd_w && h == hd_h) {
+        return true;
+    }
+    SDL_GPUTexture** textures[] = { &hd_id_tex, &hd_ratio_tex, &hd_out_tex };
+    for (size_t i = 0; i < SDL_arraysize(textures); i++) {
+        if (*textures[i] != NULL) {
+            SDL_ReleaseGPUTexture(hd_device, *textures[i]);
+        }
+    }
+    if (hd_id_up != NULL) SDL_ReleaseGPUTransferBuffer(hd_device, hd_id_up);
+
+    SDL_GPUTransferBufferCreateInfo tb;
+    SDL_zero(tb);
+    tb.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tb.size = (Uint32)w * (Uint32)h * 8;
+    hd_id_up = SDL_CreateGPUTransferBuffer(hd_device, &tb);
+    hd_id_tex = hd_texture(SDL_GPU_TEXTUREFORMAT_R32G32_UINT, w, h, 0, false);
+    hd_ratio_tex = hd_texture(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, w, h, 0, true);
+    hd_out_tex = hd_texture(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, w * 3, h * 3, 0, true);
+    if (hd_id_up == NULL || hd_id_tex == NULL || hd_ratio_tex == NULL || hd_out_tex == NULL) {
+        hd_w = hd_h = 0;
+        return false;
+    }
+    hd_w = w;
+    hd_h = h;
+    return true;
+}
+
+static void hd_copy_to_texture(SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* tb, Uint32 offset, SDL_GPUTexture* tex, int layer, int x, int y, int w, int h)
+{
+    SDL_GPUTextureTransferInfo src;
+    SDL_GPUTextureRegion dst;
+
+    SDL_zero(src);
+    src.transfer_buffer = tb;
+    src.offset = offset;
+    src.pixels_per_row = (Uint32)w;
+    src.rows_per_layer = (Uint32)h;
+    SDL_zero(dst);
+    dst.texture = tex;
+    dst.layer = (Uint32)layer;
+    dst.x = (Uint32)x;
+    dst.y = (Uint32)y;
+    dst.w = (Uint32)w;
+    dst.h = (Uint32)h;
+    dst.d = 1;
+    SDL_UploadToGPUTexture(copy, &src, &dst, false);
+}
+
+// Sends the newly stored sprites to the atlas.
+static void hd_flush_uploads(SDL_GPUCopyPass* copy)
+{
+    size_t size = 0;
+    for (HdUpload* u = hd_uploads; u != NULL; u = u->next) {
+        size += (size_t)u->w * (size_t)u->h * 40;
+    }
+    if (size == 0) {
+        return;
+    }
+
+    SDL_GPUTransferBufferCreateInfo info;
+    SDL_zero(info);
+    info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    info.size = (Uint32)size;
+    SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(hd_device, &info);
+    uint8_t* map = tb != NULL ? (uint8_t*)SDL_MapGPUTransferBuffer(hd_device, tb, false) : NULL;
+    if (map != NULL) {
+        size_t at = 0;
+        for (HdUpload* u = hd_uploads; u != NULL; u = u->next) {
+            size_t n = (size_t)u->w * (size_t)u->h * 4;
+            memcpy(map + at, u->orig, n);
+            memcpy(map + at + n, u->hd, n * 9);
+            at += n * 10;
+        }
+        SDL_UnmapGPUTransferBuffer(hd_device, tb);
+        at = 0;
+        for (HdUpload* u = hd_uploads; u != NULL; u = u->next) {
+            size_t n = (size_t)u->w * (size_t)u->h * 4;
+            hd_copy_to_texture(copy, tb, (Uint32)at, hd_orig_tex, u->page, u->x, u->y, u->w, u->h);
+            hd_copy_to_texture(copy, tb, (Uint32)(at + n), hd_hd_tex, u->page, u->x * 3, u->y * 3, u->w * 3, u->h * 3);
+            at += n * 10;
+        }
+    }
+    if (tb != NULL) {
+        SDL_ReleaseGPUTransferBuffer(hd_device, tb);
+    }
+    hd_drop_uploads();
+}
+
+static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline, SDL_GPUTexture* target_tex, SDL_GPUTexture** textures, int num)
+{
+    SDL_GPUColorTargetInfo target;
+    SDL_GPUTextureSamplerBinding bind[4];
+    int32_t uniforms[4] = { hd_w, hd_h, 0, 0 };
+
+    SDL_zero(target);
+    target.texture = target_tex;
+    target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+    target.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_PushGPUFragmentUniformData(cmd, 0, uniforms, sizeof(uniforms));
+    SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &target, 1, NULL);
+    SDL_BindGPUGraphicsPipeline(rp, pipeline);
+    for (int i = 0; i < num; i++) {
+        bind[i].texture = textures[i];
+        bind[i].sampler = hd_sampler;
+    }
+    SDL_BindGPUFragmentSamplers(rp, 0, bind, (Uint32)num);
+    SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(rp);
+}
+
+SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* up, SDL_GPUTexture* lit, int w, int h)
+{
+    TigRect rects[64];
+
+    if (hd_ids == NULL || hd_ids_w != w || hd_ids_h != h || hd_count == 0) {
+        return up;
+    }
+    if (!hd_init(device) || !hd_targets(w, h)) {
+        return up;
+    }
+
+    // Interface windows over the world are not part of it.
+    int num_rects = tig_window_overlay_rects(w, h, rects, 64);
+    for (int r = 0; r < num_rects; r++) {
+        int x0 = SDL_max(rects[r].x, 0);
+        int x1 = SDL_min(rects[r].x + rects[r].width, w);
+        int y1 = SDL_min(rects[r].y + rects[r].height, h);
+        for (int y = SDL_max(rects[r].y, 0); y < y1 && x0 < x1; y++) {
+            memset(hd_ids + ((size_t)y * w + x0) * 2, 0, (size_t)(x1 - x0) * 8);
+        }
+    }
+
+    void* map = SDL_MapGPUTransferBuffer(device, hd_id_up, true);
+    if (map == NULL) {
+        return up;
+    }
+    memcpy(map, hd_ids, (size_t)w * (size_t)h * 8);
+    SDL_UnmapGPUTransferBuffer(device, hd_id_up);
+
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    hd_flush_uploads(copy);
+    hd_copy_to_texture(copy, hd_id_up, 0, hd_id_tex, 0, 0, 0, w, h);
+    SDL_EndGPUCopyPass(copy);
+
+    SDL_GPUTexture* light_in[] = { lit, hd_id_tex, hd_orig_tex };
+    hd_pass(cmd, hd_light_pipeline, hd_ratio_tex, light_in, 3);
+    SDL_GPUTexture* in[] = { up, hd_id_tex, hd_ratio_tex, hd_hd_tex };
+    hd_pass(cmd, hd_pipeline, hd_out_tex, in, 4);
+    return hd_out_tex;
+}

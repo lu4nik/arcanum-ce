@@ -13,6 +13,7 @@
 #include "tig/window.h"
 #include "tig/scalefx_gl.h"
 #include "tig/lit25d.h"
+#include "tig/hd_sprites.h"
 #include "tig/xbr.h"
 #include "tig/message.h"
 #include "tig/mouse.h"
@@ -548,7 +549,9 @@ static SDL_Texture* tig_video_smooth_frame(void)
     uint32_t* dst = (uint32_t*)pixels;
     int dst_pitch = pitch / 4;
     if (tig_video_smooth == 3
-        && !(tig_scalefx_init("HighRes/shaders") && tig_scalefx_run(src, src_pitch, w, h, dst, dst_pitch))) {
+        && !(tig_hd_has_sprites() && tig_scalefx_gpu_init("HighRes/shaders") && tig_scalefx_gpu_run(src, src_pitch, w, h, dst, dst_pitch))
+        && !(tig_scalefx_init("HighRes/shaders") && tig_scalefx_run(src, src_pitch, w, h, dst, dst_pitch))
+        && !(tig_scalefx_gpu_init("HighRes/shaders") && tig_scalefx_gpu_run(src, src_pitch, w, h, dst, dst_pitch))) {
         // ScaleFX unavailable (no shaders / OpenGL): fall back to xBRZ.
         tig_video_smooth = 2;
         tig_video_smooth_label_frames = 120;
@@ -646,10 +649,6 @@ static SDL_Texture* tig_video_scalefx_direct(void)
     int w = surface->w;
     int h = surface->h;
 
-    // The HD floor is drawn on the CPU copy of the upscaled frame.
-    if (tig_lit25d_mode() != 0 && tig_lit25d_has_hd()) {
-        return NULL;
-    }
     if (tig_video_sfx_direct < 0) {
         return NULL;
     }
@@ -770,6 +769,7 @@ int tig_video_flip(void)
 
     // Local experiment: 2.5D lighting pass. Lights a copy of the frame and
     // presents that instead, so the game's own (dirty-rect) frame stays intact.
+    tig_hd_set_frame(NULL, 0, 0);
     SDL_Surface* unlit_surface = tig_video_state.surface;
     if (tig_lit25d_mode() != 0 && SDL_BYTESPERPIXEL(unlit_surface->format) == 4) {
         static SDL_Surface* lit_surface;

@@ -17,6 +17,7 @@
 // Metal, scalefx-*.hlsl for Direct3D 12 (compiled to DXBC with the system's
 // d3dcompiler_47.dll), scalefx-*.spv for Vulkan.
 
+#include "tig/hd_sprites.h"
 #include "tig/scalefx_gl.h"
 
 #include <SDL3/SDL.h>
@@ -63,6 +64,8 @@ static SDL_GPUDevice* sfx_device;
 static SDL_GPUSampler* sfx_sampler;
 static SfxGpuPass sfx_passes[SFX_PASSES];
 static SDL_GPUTexture* sfx_src_tex;
+// What to show: the last pass's output, or the HD sprites drawn over it.
+static SDL_GPUTexture* sfx_out_tex;
 static SDL_GPUTransferBuffer* sfx_upload;
 static SDL_GPUTransferBuffer* sfx_download;
 static int sfx_w;
@@ -499,6 +502,7 @@ static SDL_GPUCommandBuffer* sfx_encode(const uint32_t* src, int src_pitch_px, i
         SDL_EndGPURenderPass(rp);
     }
 
+    sfx_out_tex = tig_hd_render(sfx_device, cmd, sfx_passes[SFX_PASSES - 1].tex, sfx_src_tex, w, h);
     return cmd;
 }
 
@@ -519,7 +523,7 @@ SDL_GPUTexture* tig_scalefx_gpu_render(const uint32_t* src, int src_pitch_px, in
         logged = 1;
         SDL_Log("ScaleFX GPU: direct frame %dx%d -> %dx%d", w, h, w * 3, h * 3);
     }
-    return sfx_passes[SFX_PASSES - 1].tex;
+    return sfx_out_tex;
 }
 
 bool tig_scalefx_gpu_run(const uint32_t* src, int src_pitch_px, int w, int h, uint32_t* dst, int dst_pitch_px)
@@ -533,7 +537,7 @@ bool tig_scalefx_gpu_run(const uint32_t* src, int src_pitch_px, int w, int h, ui
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     SDL_GPUTextureRegion region;
     SDL_zero(region);
-    region.texture = last->tex;
+    region.texture = sfx_out_tex;
     region.w = (Uint32)last->width;
     region.h = (Uint32)last->height;
     region.d = 1;
@@ -574,6 +578,7 @@ void tig_scalefx_gpu_exit(void)
     if (sfx_device == NULL) {
         return;
     }
+    tig_hd_exit(sfx_device);
     free_targets();
     for (int i = 0; i < SFX_PASSES; i++) {
         if (sfx_passes[i].pipeline != NULL) {

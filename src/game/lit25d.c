@@ -1,5 +1,6 @@
 #include "game/lit25d.h"
 
+#include <tig/hd_sprites.h>
 #include <tig/lit25d.h>
 
 #include "game/gamelib.h"
@@ -30,6 +31,12 @@ static TigPalette lit25d_palette;
 #define LIT25D_MARGIN 256
 #define LIT25D_LAMP_H 55.0f
 static bool lit25d_margin_dirty;
+
+// HD sprites: which texel of which one every pixel shows (tig/hd_sprites.h),
+// laid out like the G-buffer. Only there when the game has a sprite pack.
+static TigVideoBuffer* lit25d_hdid;
+static bool lit25d_hd_open(void);
+static void lit25d_hd_check_full(void);
 static bool lit25d_in_margin_pass;
 
 static bool lit25d_provide(TigLit25dFrame* frame);
@@ -56,6 +63,10 @@ static void lit25d_destroy_buffer(void)
     if (lit25d_gbuf != NULL) {
         tig_video_buffer_destroy(lit25d_gbuf);
         lit25d_gbuf = NULL;
+    }
+    if (lit25d_hdid != NULL) {
+        tig_video_buffer_destroy(lit25d_hdid);
+        lit25d_hdid = NULL;
     }
     if (lit25d_roofmask != NULL) {
         tig_video_buffer_destroy(lit25d_roofmask);
@@ -90,6 +101,13 @@ static bool lit25d_create_buffer(tig_window_handle_t iso_window_handle)
         lit25d_roofmask = NULL;
     } else {
         tig_video_buffer_fill(lit25d_roofmask, NULL, 0);
+    }
+    if (lit25d_hd_open()) {
+        if (tig_video_buffer_create(&vb_create_info, &lit25d_hdid) != TIG_OK) {
+            lit25d_hdid = NULL;
+        } else {
+            tig_video_buffer_fill(lit25d_hdid, NULL, 0);
+        }
     }
     lit25d_origin_y = 0;
     lit25d_margin_dirty = true;
@@ -180,6 +198,9 @@ void lit25d_clear(const TigRect* rect)
         tmp.x += LIT25D_MARGIN;
         tmp.y += LIT25D_MARGIN;
         tig_video_buffer_fill(lit25d_gbuf, &tmp, 0);
+        if (lit25d_hdid != NULL) {
+            tig_video_buffer_fill(lit25d_hdid, &tmp, 0);
+        }
     }
 }
 
@@ -226,6 +247,11 @@ void lit25d_scroll(int dx, int dy)
     vb_blit_info.dst_video_buffer = lit25d_gbuf;
     vb_blit_info.dst_rect = &dst_rect;
     tig_video_buffer_blit(&vb_blit_info);
+    if (lit25d_hdid != NULL) {
+        vb_blit_info.src_video_buffer = lit25d_hdid;
+        vb_blit_info.dst_video_buffer = lit25d_hdid;
+        tig_video_buffer_blit(&vb_blit_info);
+    }
 
     // Stored anchors are relative to this origin, so moved pixels stay right.
     lit25d_origin_y += dy;
@@ -252,6 +278,8 @@ void lit25d_blit(const TigArtBlitInfo* blit_info, int anchor_y, int cls)
     if ((blit_info->flags & (TIG_ART_BLT_BLEND_ADD | TIG_ART_BLT_BLEND_SUB | TIG_ART_BLT_BLEND_ALPHA_ANY)) != 0) {
         return;
     }
+
+    lit25d_hd_mark(blit_info);
 
     // Anchors are stored in G-buffer coordinates, like the pixels themselves
     // (the buffer starts LIT25D_MARGIN above and left of the window).
@@ -380,6 +408,14 @@ static bool lit25d_provide(TigLit25dFrame* frame)
 
     frame->gbuf = (const uint32_t*)vb_data.pixels;
     frame->gbuf_pitch = vb_data.pitch / 4;
+    if (lit25d_hdid != NULL && tig_video_buffer_lock(lit25d_hdid) == TIG_OK) {
+        TigVideoBufferData id_data;
+        if (tig_video_buffer_data(lit25d_hdid, &id_data) == TIG_OK && id_data.pitch == vb_data.pitch) {
+            frame->hdid = (const uint32_t*)id_data.pixels;
+        }
+        tig_video_buffer_unlock(lit25d_hdid);
+    }
+    lit25d_hd_check_full();
     frame->x = window_data.rect.x - LIT25D_MARGIN;
     frame->y = window_data.rect.y - LIT25D_MARGIN;
     frame->width = vb_data.width;
@@ -598,6 +634,9 @@ void lit25d_draw_margin(GameDrawInfo* draw_info)
         tmp.x += m;
         tmp.y += m;
         tig_video_buffer_fill(lit25d_gbuf, &tmp, 0);
+        if (lit25d_hdid != NULL) {
+            tig_video_buffer_fill(lit25d_hdid, &tmp, 0);
+        }
 
         TigRectListNode* node = tig_rect_node_create();
         node->rect = strips[i];
@@ -1470,4 +1509,278 @@ static void lit25d_char_normals(const TigArtBlitInfo* blit_info, const TigRect* 
         }
     }
     tig_video_buffer_unlock(lit25d_gbuf);
+}
+
+// With a lit25d_sprites folder next to the game, every solid sprite drawn is
+// saved once as <art>.bmp (magenta = transparent), for the upscaler.
+static void lit25d_sprite_seen(tig_art_id_t art_id)
+{
+    static int enabled = -1;
+    static uint32_t seen[65536];
+    TigArtFrameData fd;
+    TigVideoBufferCreateInfo vb_info;
+    TigVideoBuffer* vb;
+    char path[64];
+    SDL_PathInfo pi;
+
+    if (enabled < 0) {
+        enabled = SDL_GetPathInfo("lit25d_sprites", &pi) && pi.type == SDL_PATHTYPE_DIRECTORY;
+    }
+    if (!enabled || art_id == 0 || art_id == TIG_ART_ID_INVALID) {
+        return;
+    }
+    unsigned int k = ((uint32_t)art_id * 2654435761u) >> 16;
+    for (int i = 0; seen[k] != 0 && i < 65536; i++) {
+        if (seen[k] == (uint32_t)art_id) {
+            return;
+        }
+        k = (k + 1) & 65535u;
+    }
+    seen[k] = (uint32_t)art_id;
+
+    SDL_snprintf(path, sizeof(path), "lit25d_sprites/%08X.bmp", (unsigned int)art_id);
+    if (SDL_GetPathInfo(path, &pi)
+        || tig_art_frame_data(art_id, &fd) != TIG_OK || fd.width <= 0 || fd.height <= 0) {
+        return;
+    }
+    vb_info.flags = TIG_VIDEO_BUFFER_CREATE_SYSTEM_MEMORY;
+    vb_info.width = fd.width;
+    vb_info.height = fd.height;
+    vb_info.background_color = tig_color_make(255, 0, 255);
+    vb_info.color_key = 0;
+    if (tig_video_buffer_create(&vb_info, &vb) != TIG_OK) {
+        return;
+    }
+    tig_video_buffer_fill(vb, NULL, tig_color_make(255, 0, 255));
+
+    TigRect rect = { 0, 0, fd.width, fd.height };
+    TigArtBlitInfo blit;
+    SDL_zero(blit);
+    blit.flags = TIG_ART_BLT_PALETTE_ORIGINAL;
+    blit.art_id = art_id;
+    blit.src_rect = &rect;
+    blit.dst_rect = &rect;
+    blit.dst_video_buffer = vb;
+    if (tig_art_blit(&blit) == TIG_OK) {
+        TigVideoBufferSaveToBmpInfo save;
+        SDL_zero(save);
+        save.video_buffer = vb;
+        save.rect = &rect;
+        SDL_snprintf(save.path, sizeof(save.path), "%s", path);
+        tig_video_buffer_save_to_bmp(&save);
+    }
+    tig_video_buffer_destroy(vb);
+}
+
+// lit25d_hd/sprites.bin: "L25S", count, then count entries sorted by art id,
+// then for each sprite its original pixels (w x h RGBA) and the HD ones
+// (3w x 3h RGBA).
+typedef struct LitHdEntry {
+    uint32_t art;
+    uint16_t width;
+    uint16_t height;
+    uint64_t offset;
+} LitHdEntry;
+
+// Sprites in use: where they are in the atlas and which of their pixels are
+// solid. mask == NULL: no HD version.
+typedef struct LitHdSprite {
+    uint32_t art;
+    uint32_t code;
+    int width;
+    int height;
+    uint8_t* mask;
+} LitHdSprite;
+
+#define LIT25D_HD_SLOTS 16384
+
+static SDL_IOStream* lit25d_hd_file;
+static LitHdEntry* lit25d_hd_entries;
+static uint32_t lit25d_hd_num_entries;
+static LitHdSprite* lit25d_hd_sprites;
+static int lit25d_hd_num_sprites;
+static bool lit25d_hd_full;
+
+static bool lit25d_hd_open(void)
+{
+    static bool tried;
+    uint32_t head[2];
+
+    if (tried) {
+        return lit25d_hd_sprites != NULL;
+    }
+    tried = true;
+
+    SDL_COMPILE_TIME_ASSERT(hd_entry, sizeof(LitHdEntry) == 16);
+    lit25d_hd_file = SDL_IOFromFile("lit25d_hd/sprites.bin", "rb");
+    if (lit25d_hd_file == NULL) {
+        SDL_PathInfo pi;
+        if (SDL_GetPathInfo("lit25d_sprites", &pi)) {
+            // Only collecting sprites.
+            lit25d_hd_sprites = (LitHdSprite*)SDL_calloc(LIT25D_HD_SLOTS, sizeof(LitHdSprite));
+        }
+        return lit25d_hd_sprites != NULL;
+    }
+    if (SDL_ReadIO(lit25d_hd_file, head, 8) == 8 && head[0] == 0x5335324Cu /* L25S */ && head[1] < 1000000) {
+        size_t size = sizeof(LitHdEntry) * (size_t)head[1];
+        lit25d_hd_entries = (LitHdEntry*)SDL_malloc(size + 1);
+        if (lit25d_hd_entries != NULL && SDL_ReadIO(lit25d_hd_file, lit25d_hd_entries, size) == size) {
+            lit25d_hd_num_entries = head[1];
+            lit25d_hd_sprites = (LitHdSprite*)SDL_calloc(LIT25D_HD_SLOTS, sizeof(LitHdSprite));
+            tig_debug_printf("HD sprites: %u in the pack\n", (unsigned int)head[1]);
+        }
+    }
+    return lit25d_hd_sprites != NULL;
+}
+
+static void lit25d_hd_load_sprite(LitHdSprite* sprite)
+{
+    uint32_t lo = 0;
+    uint32_t hi = lit25d_hd_num_entries;
+    TigArtFrameData fd;
+
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (lit25d_hd_entries[mid].art < sprite->art) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo >= lit25d_hd_num_entries || lit25d_hd_entries[lo].art != sprite->art) {
+        return;
+    }
+    const LitHdEntry* e = &lit25d_hd_entries[lo];
+    if (tig_art_frame_data((tig_art_id_t)sprite->art, &fd) != TIG_OK || fd.width != e->width || fd.height != e->height) {
+        return;
+    }
+
+    size_t n = (size_t)e->width * (size_t)e->height;
+    uint8_t* buf = (uint8_t*)SDL_malloc(n * 40);
+    uint8_t* mask = (uint8_t*)SDL_malloc(n);
+    if (buf != NULL && mask != NULL
+        && SDL_SeekIO(lit25d_hd_file, (Sint64)e->offset, SDL_IO_SEEK_SET) >= 0
+        && SDL_ReadIO(lit25d_hd_file, buf, n * 40) == n * 40) {
+        sprite->code = tig_hd_add(e->width, e->height, buf, buf + n * 4);
+        if (sprite->code != 0) {
+            for (size_t i = 0; i < n; i++) {
+                mask[i] = buf[i * 4 + 3];
+            }
+            sprite->width = e->width;
+            sprite->height = e->height;
+            sprite->mask = mask;
+            mask = NULL;
+        } else {
+            lit25d_hd_full = true;
+        }
+    }
+    SDL_free(buf);
+    SDL_free(mask);
+}
+
+static LitHdSprite* lit25d_hd_find(tig_art_id_t art_id)
+{
+    unsigned int k = ((uint32_t)art_id * 2654435761u) >> 18;
+
+    while (lit25d_hd_sprites[k].art != 0) {
+        if (lit25d_hd_sprites[k].art == (uint32_t)art_id) {
+            return lit25d_hd_sprites[k].mask != NULL ? &lit25d_hd_sprites[k] : NULL;
+        }
+        k = (k + 1) & (LIT25D_HD_SLOTS - 1);
+    }
+    if (lit25d_hd_full || lit25d_hd_num_sprites >= LIT25D_HD_SLOTS * 3 / 4) {
+        lit25d_hd_full = true;
+        return NULL;
+    }
+    lit25d_hd_num_sprites++;
+    lit25d_hd_sprites[k].art = (uint32_t)art_id;
+    lit25d_hd_load_sprite(&lit25d_hd_sprites[k]);
+    return lit25d_hd_sprites[k].mask != NULL ? &lit25d_hd_sprites[k] : NULL;
+}
+
+// Out of room: start over with what is on the screen now. Between frames
+// only, the pixels drawn so far point into the old atlas.
+static void lit25d_hd_check_full(void)
+{
+    static Uint64 last;
+
+    if (!lit25d_hd_full || SDL_GetTicks() - last < 5000) {
+        return;
+    }
+    last = SDL_GetTicks();
+    lit25d_hd_full = false;
+    for (int i = 0; i < LIT25D_HD_SLOTS; i++) {
+        SDL_free(lit25d_hd_sprites[i].mask);
+    }
+    SDL_memset(lit25d_hd_sprites, 0, LIT25D_HD_SLOTS * sizeof(LitHdSprite));
+    lit25d_hd_num_sprites = 0;
+    tig_hd_reset();
+    if (lit25d_hdid != NULL) {
+        tig_video_buffer_fill(lit25d_hdid, NULL, 0);
+    }
+    TigRect rect = { 0, 0, lit25d_window_rect.width, lit25d_window_rect.height };
+    gamelib_invalidate_rect(&rect);
+    tig_debug_printf("HD sprites: atlas full, starting over\n");
+}
+
+// Notes the HD texels this blit's pixels come from (or none).
+void lit25d_hd_mark(const TigArtBlitInfo* blit_info)
+{
+    TigVideoBufferData data;
+    const TigRect* src = blit_info->src_rect;
+    TigRect dst = *blit_info->dst_rect;
+    LitHdSprite* sprite = NULL;
+
+    if (lit25d_hdid == NULL || !lit25d_active()) {
+        return;
+    }
+    lit25d_sprite_seen(blit_info->art_id);
+
+    dst.x += LIT25D_MARGIN;
+    dst.y += LIT25D_MARGIN;
+    if (src->width == dst.width && src->height == dst.height && (blit_info->flags & TIG_ART_BLT_FLIP_Y) == 0) {
+        sprite = lit25d_hd_find(blit_info->art_id);
+    }
+
+    if (sprite == NULL) {
+        TigArtBlitInfo info = *blit_info;
+        TigRect src_rect = *src;
+        for (int i = 0; i < 256; i++) {
+            lit25d_palette.colors[i] = 0;
+        }
+        info.flags = (blit_info->flags & (TIG_ART_BLT_FLIP_X | TIG_ART_BLT_FLIP_Y)) | TIG_ART_BLT_PALETTE_OVERRIDE;
+        info.palette = &lit25d_palette;
+        info.src_rect = &src_rect;
+        info.dst_rect = &dst;
+        info.dst_video_buffer = lit25d_hdid;
+        info.scratch_video_buffer = NULL;
+        tig_art_blit(&info);
+        return;
+    }
+
+    if (tig_video_buffer_lock(lit25d_hdid) != TIG_OK) {
+        return;
+    }
+    if (tig_video_buffer_data(lit25d_hdid, &data) == TIG_OK && data.pixels != NULL) {
+        bool flip = (blit_info->flags & TIG_ART_BLT_FLIP_X) != 0;
+        for (int y = 0; y < dst.height; y++) {
+            int dy = dst.y + y;
+            int sy = src->y + y;
+            if (dy < 0 || dy >= data.height || sy < 0 || sy >= sprite->height) {
+                continue;
+            }
+            uint32_t* row = (uint32_t*)((uint8_t*)data.pixels + (size_t)dy * (size_t)data.pitch);
+            const uint8_t* mask = sprite->mask + (size_t)sy * (size_t)sprite->width;
+            uint32_t code = sprite->code + (uint32_t)sy * 1024u;
+            int x0 = SDL_max(0, SDL_max(-dst.x, -src->x));
+            int x1 = SDL_min(dst.width, SDL_min(data.width - dst.x, sprite->width - src->x));
+            for (int x = x0; x < x1; x++) {
+                int tx = flip ? sprite->width - 1 - (src->x + x) : src->x + x;
+                if (mask[tx] != 0) {
+                    row[dst.x + x] = (code + (uint32_t)tx) | (flip ? TIG_HD_FLIP : 0u);
+                }
+            }
+        }
+    }
+    tig_video_buffer_unlock(lit25d_hdid);
 }

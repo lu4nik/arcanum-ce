@@ -66,6 +66,7 @@ set(SRCS
     "src/scalefx_gl.c"
     "src/scalefx_gpu.c"
     "src/lit25d.c"
+    "src/hd_sprites.c"
     "src/xbr.c"
 )
 

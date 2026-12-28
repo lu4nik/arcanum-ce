@@ -1,0 +1,48 @@
+#ifndef TIG_HD_SPRITES_H_
+#define TIG_HD_SPRITES_H_
+
+// Local experiment: HD (3x) versions of the game's sprites. The game keeps a
+// buffer next to its frame that says, for every pixel, which texel of which
+// sprite it shows; the GPU then takes the HD texel instead, lit the way the
+// game-resolution frame was.
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <SDL3/SDL.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Set in a sprite texel code when the sprite is drawn mirrored; the code then
+// counts down along x.
+#define TIG_HD_FLIP 0x80000000u
+#define TIG_HD_MAX_SIDE 1022
+
+// Stores a sprite: its original pixels (w x h, RGBA) and the HD ones (3w x 3h,
+// RGBA). Returns the code of its top-left texel (+1 = next column, +1024 =
+// next row), or 0 when the atlas is full.
+uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd);
+
+// Forgets all sprites.
+void tig_hd_reset(void);
+bool tig_hd_has_sprites(void);
+
+// The frame about to be shown: (texel code, depth order) pairs, w x h, kept
+// until the next call. NULL when there is none. Order 0 = leave alone.
+void tig_hd_set_frame(uint32_t* ids, int w, int h);
+
+// Records the HD passes. `up` is the upscaled frame (3w x 3h), `lit` the frame
+// at game resolution. Returns the texture to show (`up` when there is nothing
+// to do).
+SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* up, SDL_GPUTexture* lit, int w, int h);
+
+// Releases what was made on `device`.
+void tig_hd_exit(SDL_GPUDevice* device);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TIG_HD_SPRITES_H_ */

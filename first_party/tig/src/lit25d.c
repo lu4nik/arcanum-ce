@@ -11,6 +11,7 @@
 // them into lit25d_shaders.h.
 
 #include "tig/lit25d.h"
+#include "tig/hd_sprites.h"
 
 #include <SDL3/SDL.h>
 #include <stdlib.h>
@@ -135,9 +136,9 @@ static void* lit_compile_hlsl(const char* src, const char* name, bool vertex, si
 }
 #endif
 
-static SDL_GPUShader* lit_shader(const char* name, const char* msl, const char* hlsl, bool vertex, int num_samplers)
+SDL_GPUShader* tig_lit25d_make_shader(SDL_GPUDevice* device, const char* name, const char* msl, const char* hlsl, bool vertex, int num_samplers)
 {
-    SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(lit_device);
+    SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(device);
     SDL_GPUShaderCreateInfo info;
     void* owned = NULL;
 
@@ -170,12 +171,17 @@ static SDL_GPUShader* lit_shader(const char* name, const char* msl, const char* 
         return NULL;
     }
 
-    SDL_GPUShader* shader = SDL_CreateGPUShader(lit_device, &info);
+    SDL_GPUShader* shader = SDL_CreateGPUShader(device, &info);
     free(owned);
     if (shader == NULL) {
         SDL_Log("Lit25d: %s: %s", name, SDL_GetError());
     }
     return shader;
+}
+
+static SDL_GPUShader* lit_shader(const char* name, const char* msl, const char* hlsl, bool vertex, int num_samplers)
+{
+    return tig_lit25d_make_shader(lit_device, name, msl, hlsl, vertex, num_samplers);
 }
 
 static SDL_GPUGraphicsPipeline* lit_pipeline(SDL_GPUShader* vs, SDL_GPUShader* fs, SDL_GPUTextureFormat format)
@@ -698,6 +704,58 @@ static void lit_fill_uniforms(void)
     }
 }
 
+// Which HD sprite texel each pixel of a frame shows, kept with the frame: lit
+// frames are shown one late. Pairs of (texel, depth order).
+static uint32_t* lit_snap[2];
+static size_t lit_snap_size[2];
+
+static void lit_snapshot(int slot, int w, int h)
+{
+    size_t need = (size_t)w * (size_t)h * 8;
+
+    if (lit_snap_size[slot] != need) {
+        SDL_free(lit_snap[slot]);
+        lit_snap[slot] = (uint32_t*)SDL_malloc(need);
+        lit_snap_size[slot] = lit_snap[slot] != NULL ? need : 0;
+    }
+    if (lit_snap[slot] == NULL) {
+        return;
+    }
+    if (lit_frame.hdid == NULL) {
+        SDL_memset(lit_snap[slot], 0, need);
+        return;
+    }
+    for (int y = 0; y < h; y++) {
+        uint32_t* d = lit_snap[slot] + (size_t)y * (size_t)w * 2;
+        int gy = y - lit_frame.y;
+        if (gy < 0 || gy >= lit_frame.height) {
+            SDL_memset(d, 0, (size_t)w * 8);
+            continue;
+        }
+        const uint32_t* g = lit_frame.gbuf + (size_t)gy * (size_t)lit_frame.gbuf_pitch;
+        const uint32_t* id = lit_frame.hdid + (size_t)gy * (size_t)lit_frame.gbuf_pitch;
+        for (int x = 0; x < w; x++) {
+            int gx = x - lit_frame.x;
+            uint32_t order = 0;
+            uint32_t code = 0;
+            if (gx >= 0 && gx < lit_frame.width) {
+                uint32_t cls = (g[gx] >> TIG_LIT25D_CLASS_SHIFT) & 15u;
+                if (cls == 0) {
+                    order = 1;
+                } else if (cls == TIG_LIT25D_CLASS_ROOF) {
+                    order = 60000;
+                } else if (cls != 15) {
+                    int anchor = (int16_t)(uint16_t)((g[gx] & 0xFFFFu) + (uint32_t)lit_frame.origin_y);
+                    order = (uint32_t)(SDL_clamp(anchor, -16000, 16000) + 16002);
+                }
+                code = order != 0 ? id[gx] : 0;
+            }
+            d[x * 2] = code;
+            d[x * 2 + 1] = order;
+        }
+    }
+}
+
 bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint32_t* dst, int dst_pitch_px)
 {
     if (lit_mode == 0 || lit_provider == NULL) {
@@ -798,6 +856,7 @@ bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint3
     }
     Uint64 t1 = SDL_GetTicksNS();
     int cur = lit_slot;
+    lit_snapshot(cur, w, h);
     int prev = 1 - cur;
     lit_fence[cur] = fence;
     lit_slot = prev;
@@ -816,6 +875,7 @@ bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint3
         }
         show = prev;
     }
+    tig_hd_set_frame(lit_snap[show], w, h);
     SDL_WaitForGPUFences(lit_device, true, &lit_fence[show], 1);
     SDL_ReleaseGPUFence(lit_device, lit_fence[show]);
     lit_fence[show] = NULL;
@@ -974,11 +1034,6 @@ static bool lit_hd_atlas_ready(void)
 typedef struct LitKeepRect {
     int x, y, width, height;
 } LitKeepRect;
-
-bool tig_lit25d_has_hd(void)
-{
-    return lit_atlas_layers != 0;
-}
 
 void tig_lit25d_hd_apply(uint32_t* frame, int pitch_px, int w, int h, int scale, const void* keep_rects, int num_keep_rects)
 {

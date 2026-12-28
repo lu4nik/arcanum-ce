@@ -737,6 +737,23 @@ void tile_draw_iso(GameDrawInfo* draw_info)
                                         }
                                     }
 
+                                    // Local experiment (lit25d): HD version of this tile.
+                                    {
+                                        TigArtBlitInfo hd_info = art_blit_info;
+                                        TigRect hd_dst;
+                                        TigRect hd_src;
+                                        if (tig_rect_intersection(&tile_rect, &(rect_node->rect), &hd_dst) == TIG_OK) {
+                                            hd_src.x = hd_dst.x - tile_rect.x;
+                                            hd_src.y = hd_dst.y - tile_rect.y;
+                                            hd_src.width = hd_dst.width;
+                                            hd_src.height = hd_dst.height;
+                                            hd_info.flags = 0;
+                                            hd_info.src_rect = &hd_src;
+                                            hd_info.dst_rect = &hd_dst;
+                                            lit25d_hd_mark(&hd_info);
+                                        }
+                                    }
+
                                     // Local experiment (lit25d): mark indoor floor so the sun skips it.
                                     int lit_slot = lit25d_active() ? lit25d_hd_slot(art_blit_info.art_id) : -1;
                                     int lit_water = lit25d_active() && tile_type != 0 ? a_name_tile_water_parts(art_blit_info.art_id) : 0;

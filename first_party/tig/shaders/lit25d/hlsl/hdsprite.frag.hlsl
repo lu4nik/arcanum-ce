@@ -1,0 +1,277 @@
+cbuffer HdUniforms : register(b0, space3)
+{
+    int4 _51_u_size : packoffset(c0);
+};
+
+Texture2D<uint4> u_id : register(t1, space2);
+SamplerState _u_id_sampler : register(s1, space2);
+Texture2DArray<float4> u_hd : register(t3, space2);
+SamplerState _u_hd_sampler : register(s3, space2);
+Texture2D<float4> u_up : register(t0, space2);
+SamplerState _u_up_sampler : register(s0, space2);
+Texture2D<float4> u_ratio : register(t2, space2);
+SamplerState _u_ratio_sampler : register(s2, space2);
+
+static float4 gl_FragCoord;
+static float4 frag;
+
+struct SPIRV_Cross_Input
+{
+    float4 gl_FragCoord : SV_Position;
+};
+
+struct SPIRV_Cross_Output
+{
+    float4 frag : SV_Target0;
+};
+
+uint2 id_at(int2 p)
+{
+    bool _34 = p.x < 0;
+    bool _42;
+    if (!_34)
+    {
+        _42 = p.y < 0;
+    }
+    else
+    {
+        _42 = _34;
+    }
+    bool _56;
+    if (!_42)
+    {
+        _56 = p.x >= _51_u_size.x;
+    }
+    else
+    {
+        _56 = _42;
+    }
+    bool _65;
+    if (!_56)
+    {
+        _65 = p.y >= _51_u_size.y;
+    }
+    else
+    {
+        _65 = _56;
+    }
+    if (_65)
+    {
+        return uint2(0u, 0u);
+    }
+    return u_id.Load(int3(p, 0)).xy;
+}
+
+float4 hd(uint id, int2 sub)
+{
+    int _113;
+    if ((id >> uint(31)) != 0u)
+    {
+        _113 = 2 - sub.x;
+    }
+    else
+    {
+        _113 = sub.x;
+    }
+    int hx = _113;
+    return u_hd.Load(int4(int3((int(id & 1023u) * 3) + hx, (int((id >> uint(10)) & 1023u) * 3) + sub.y, int((id >> uint(20)) & 255u)), 0));
+}
+
+uint shift_id(uint id, int2 o)
+{
+    int _87;
+    if ((id >> uint(31)) != 0u)
+    {
+        _87 = -o.x;
+    }
+    else
+    {
+        _87 = o.x;
+    }
+    int sx = _87;
+    return uint((int(id) + sx) + (o.y * 1024));
+}
+
+void frag_main()
+{
+    int2 p3 = int2(gl_FragCoord.xy);
+    int2 p = p3 / int2(3, 3);
+    int2 sub = p3 - (p * int2(3, 3));
+    float3 up = u_up.Load(int3(p3, 0)).xyz;
+    int2 param = p;
+    uint2 c = id_at(param);
+    if (c.y == 0u)
+    {
+        frag = float4(up, 1.0f);
+        return;
+    }
+    float4 own = 0.0f.xxxx;
+    if (c.x != 0u)
+    {
+        uint param_1 = c.x;
+        int2 param_2 = sub;
+        own = hd(param_1, param_2);
+        float2 f = ((float2(sub) + 0.5f.xx) / 3.0f.xx) - 0.5f.xx;
+        int2 s = int2((f.x < 0.0f) ? (-1) : 1, (f.y < 0.0f) ? (-1) : 1);
+        float2 a = abs(f);
+        float4 sum = 0.0f.xxxx;
+        float n = 0.0f;
+        float _315;
+        float _328;
+        for (int k = 0; k < 4; k++)
+        {
+            int2 o = int2((k & 1) * s.x, (k >> 1) * s.y);
+            int2 param_3 = p + o;
+            uint2 d = id_at(param_3);
+            bool _280 = d.x == 0u;
+            bool _307;
+            if (!_280)
+            {
+                bool _286 = c.y == 1u;
+                bool _292;
+                if (_286)
+                {
+                    _292 = d.y == 1u;
+                }
+                else
+                {
+                    _292 = _286;
+                }
+                bool _305;
+                if (!_292)
+                {
+                    uint param_4 = c.x;
+                    int2 param_5 = o;
+                    _305 = d.x == shift_id(param_4, param_5);
+                }
+                else
+                {
+                    _305 = _292;
+                }
+                _307 = !_305;
+            }
+            else
+            {
+                _307 = _280;
+            }
+            if (_307)
+            {
+                continue;
+            }
+            if ((k & 1) != 0)
+            {
+                _315 = a.x;
+            }
+            else
+            {
+                _315 = 1.0f - a.x;
+            }
+            if ((k >> 1) != 0)
+            {
+                _328 = a.y;
+            }
+            else
+            {
+                _328 = 1.0f - a.y;
+            }
+            float w = _315 * _328;
+            sum += (u_ratio.Load(int3(p + o, 0)) * w);
+            n += w;
+        }
+        sum /= n.xxxx;
+        own = float4(lerp(up, clamp(own.xyz * sum.xyz, 0.0f.xxx, 1.0f.xxx), sum.w.xxx), own.w);
+    }
+    float4 front = 0.0f.xxxx;
+    float4 back = 0.0f.xxxx;
+    uint front_order = c.y;
+    float _467;
+    for (int j = -1; j <= 1; j++)
+    {
+        for (int i = -1; i <= 1; i++)
+        {
+            int2 o_1 = int2(i, j);
+            int2 param_6 = p + o_1;
+            uint2 d_1 = id_at(param_6);
+            if (d_1.x == 0u)
+            {
+                continue;
+            }
+            uint param_7 = d_1.x;
+            int2 param_8 = -o_1;
+            uint here = shift_id(param_7, param_8);
+            if (here == c.x)
+            {
+                continue;
+            }
+            bool is_front = d_1.y > front_order;
+            bool _438 = !is_front;
+            bool _454;
+            if (_438)
+            {
+                bool _444 = own.w > 0.9900000095367431640625f;
+                bool _453;
+                if (!_444)
+                {
+                    _453 = d_1.y > c.y;
+                }
+                else
+                {
+                    _453 = _444;
+                }
+                _454 = _453;
+            }
+            else
+            {
+                _454 = _438;
+            }
+            if (_454)
+            {
+                continue;
+            }
+            uint param_9 = here;
+            int2 param_10 = sub;
+            float4 h = hd(param_9, param_10);
+            if (is_front)
+            {
+                _467 = 0.0199999995529651641845703125f;
+            }
+            else
+            {
+                _467 = back.w;
+            }
+            if (h.w <= _467)
+            {
+                continue;
+            }
+            float4 r = u_ratio.Load(int3(p + o_1, 0));
+            h = float4(clamp(h.xyz * r.xyz, 0.0f.xxx, 1.0f.xxx), h.w * r.w);
+            if (is_front)
+            {
+                front = h;
+                front_order = d_1.y;
+            }
+            else
+            {
+                back = h;
+            }
+        }
+    }
+    float3 res = up;
+    if (c.x != 0u)
+    {
+        res = lerp(res, back.xyz, back.w.xxx);
+        res = lerp(res, own.xyz, own.w.xxx);
+    }
+    res = lerp(res, front.xyz, front.w.xxx);
+    frag = float4(res, 1.0f);
+}
+
+SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+{
+    gl_FragCoord = stage_input.gl_FragCoord;
+    gl_FragCoord.w = 1.0 / gl_FragCoord.w;
+    frag_main();
+    SPIRV_Cross_Output stage_output;
+    stage_output.frag = frag;
+    return stage_output;
+}
