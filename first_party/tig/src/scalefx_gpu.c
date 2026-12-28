@@ -420,9 +420,9 @@ static bool sfx_setup(const char* shader_dir)
     return true;
 }
 
-// Uploads the frame and records the five passes; the result ends up in the
-// last pass's texture. Returns the command buffer (not submitted yet).
-static SDL_GPUCommandBuffer* sfx_encode(const uint32_t* src, int src_pitch_px, int w, int h)
+// Uploads the frame (or takes it from src_tex, already on the device) and
+// records the five passes; the result ends up in the last pass's texture. Returns the command buffer (not submitted yet).
+static SDL_GPUCommandBuffer* sfx_encode(const uint32_t* src, int src_pitch_px, SDL_GPUTexture* src_tex, int w, int h)
 {
     if (!sfx_ready) {
         return NULL;
@@ -433,39 +433,44 @@ static SDL_GPUCommandBuffer* sfx_encode(const uint32_t* src, int src_pitch_px, i
         return NULL;
     }
 
-    // Upload the frame (XRGB8888 = BGRA bytes).
-    uint8_t* up = (uint8_t*)SDL_MapGPUTransferBuffer(sfx_device, sfx_upload, true);
-    if (up == NULL) {
-        return NULL;
+    if (src_tex == NULL) {
+        // Upload the frame (XRGB8888 = BGRA bytes).
+        uint8_t* up = (uint8_t*)SDL_MapGPUTransferBuffer(sfx_device, sfx_upload, true);
+        if (up == NULL) {
+            return NULL;
+        }
+        for (int y = 0; y < h; y++) {
+            memcpy(up + (size_t)y * (size_t)w * 4, src + (size_t)y * (size_t)src_pitch_px, (size_t)w * 4);
+        }
+        SDL_UnmapGPUTransferBuffer(sfx_device, sfx_upload);
     }
-    for (int y = 0; y < h; y++) {
-        memcpy(up + (size_t)y * (size_t)w * 4, src + (size_t)y * (size_t)src_pitch_px, (size_t)w * 4);
-    }
-    SDL_UnmapGPUTransferBuffer(sfx_device, sfx_upload);
 
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(sfx_device);
     if (cmd == NULL) {
         return NULL;
     }
 
-    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-    SDL_GPUTextureTransferInfo src_info;
-    SDL_GPUTextureRegion region;
-    SDL_zero(src_info);
-    src_info.transfer_buffer = sfx_upload;
-    src_info.pixels_per_row = (Uint32)w;
-    src_info.rows_per_layer = (Uint32)h;
-    SDL_zero(region);
-    region.texture = sfx_src_tex;
-    region.w = (Uint32)w;
-    region.h = (Uint32)h;
-    region.d = 1;
-    SDL_UploadToGPUTexture(copy, &src_info, &region, false);
-    SDL_EndGPUCopyPass(copy);
+    if (src_tex == NULL) {
+        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTextureTransferInfo src_info;
+        SDL_GPUTextureRegion region;
+        SDL_zero(src_info);
+        src_info.transfer_buffer = sfx_upload;
+        src_info.pixels_per_row = (Uint32)w;
+        src_info.rows_per_layer = (Uint32)h;
+        SDL_zero(region);
+        region.texture = sfx_src_tex;
+        region.w = (Uint32)w;
+        region.h = (Uint32)h;
+        region.d = 1;
+        SDL_UploadToGPUTexture(copy, &src_info, &region, false);
+        SDL_EndGPUCopyPass(copy);
+        src_tex = sfx_src_tex;
+    }
 
     for (int i = 0; i < SFX_PASSES; i++) {
         SfxGpuPass* pass = &sfx_passes[i];
-        SDL_GPUTexture* in_tex = i == 0 ? sfx_src_tex : sfx_passes[i - 1].tex;
+        SDL_GPUTexture* in_tex = i == 0 ? src_tex : sfx_passes[i - 1].tex;
         int in_w = i == 0 ? w : sfx_passes[i - 1].width;
         int in_h = i == 0 ? h : sfx_passes[i - 1].height;
 
@@ -494,7 +499,7 @@ static SDL_GPUCommandBuffer* sfx_encode(const uint32_t* src, int src_pitch_px, i
         SDL_GPUTextureSamplerBinding bind[2];
         bind[0].texture = in_tex;
         bind[0].sampler = sfx_sampler;
-        bind[1].texture = i == 2 ? sfx_passes[0].tex : sfx_src_tex;
+        bind[1].texture = i == 2 ? sfx_passes[0].tex : src_tex;
         bind[1].sampler = sfx_sampler;
         SDL_BindGPUFragmentSamplers(rp, 0, bind, (Uint32)sfx_samplers[i]);
 
@@ -502,13 +507,13 @@ static SDL_GPUCommandBuffer* sfx_encode(const uint32_t* src, int src_pitch_px, i
         SDL_EndGPURenderPass(rp);
     }
 
-    sfx_out_tex = tig_hd_render(sfx_device, cmd, sfx_passes[SFX_PASSES - 1].tex, sfx_src_tex, w, h);
+    sfx_out_tex = tig_hd_render(sfx_device, cmd, sfx_passes[SFX_PASSES - 1].tex, src_tex, w, h);
     return cmd;
 }
 
-SDL_GPUTexture* tig_scalefx_gpu_render(const uint32_t* src, int src_pitch_px, int w, int h)
+SDL_GPUTexture* tig_scalefx_gpu_render(const uint32_t* src, int src_pitch_px, SDL_GPUTexture* src_tex, int w, int h)
 {
-    SDL_GPUCommandBuffer* cmd = sfx_encode(src, src_pitch_px, w, h);
+    SDL_GPUCommandBuffer* cmd = sfx_encode(src, src_pitch_px, src_tex, w, h);
     if (cmd == NULL) {
         return NULL;
     }
@@ -528,7 +533,7 @@ SDL_GPUTexture* tig_scalefx_gpu_render(const uint32_t* src, int src_pitch_px, in
 
 bool tig_scalefx_gpu_run(const uint32_t* src, int src_pitch_px, int w, int h, uint32_t* dst, int dst_pitch_px)
 {
-    SDL_GPUCommandBuffer* cmd = sfx_encode(src, src_pitch_px, w, h);
+    SDL_GPUCommandBuffer* cmd = sfx_encode(src, src_pitch_px, NULL, w, h);
     if (cmd == NULL) {
         return false;
     }

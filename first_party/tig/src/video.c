@@ -643,23 +643,26 @@ static int tig_video_sfx_direct = 0; // 0 untried, 1 in use, -1 unavailable
 static SDL_Texture* tig_video_sfx_texture;
 static SDL_GPUTexture* tig_video_sfx_wrapped;
 
-static SDL_Texture* tig_video_scalefx_direct(void)
+static bool tig_video_sfx_attach(void)
+{
+    if (tig_video_sfx_direct == 0) {
+        SDL_PropertiesID props = SDL_GetRendererProperties(tig_video_state.renderer);
+        SDL_GPUDevice* device = (SDL_GPUDevice*)SDL_GetPointerProperty(props, SDL_PROP_RENDERER_GPU_DEVICE_POINTER, NULL);
+        tig_video_sfx_direct = device != NULL && tig_scalefx_gpu_attach(device, "HighRes/shaders") ? 1 : -1;
+    }
+    return tig_video_sfx_direct > 0;
+}
+
+// lit = the lit frame when it is already on the device, else the frame is
+// uploaded from memory.
+static SDL_Texture* tig_video_scalefx_direct(SDL_GPUTexture* lit)
 {
     SDL_Surface* surface = tig_video_state.surface;
     int w = surface->w;
     int h = surface->h;
 
-    if (tig_video_sfx_direct < 0) {
+    if (!tig_video_sfx_attach()) {
         return NULL;
-    }
-
-    if (tig_video_sfx_direct == 0) {
-        SDL_PropertiesID props = SDL_GetRendererProperties(tig_video_state.renderer);
-        SDL_GPUDevice* device = (SDL_GPUDevice*)SDL_GetPointerProperty(props, SDL_PROP_RENDERER_GPU_DEVICE_POINTER, NULL);
-        tig_video_sfx_direct = device != NULL && tig_scalefx_gpu_attach(device, "HighRes/shaders") ? 1 : -1;
-        if (tig_video_sfx_direct < 0) {
-            return NULL;
-        }
     }
 
     // Unchanged frame: the last result is still valid (always re-filter when
@@ -670,6 +673,7 @@ static SDL_Texture* tig_video_scalefx_direct(void)
     }
     size_t size = (size_t)surface->pitch * (size_t)h;
     if (!bench
+        && lit == NULL
         && tig_video_sfx_texture != NULL
         && tig_video_smooth_prev != NULL
         && tig_video_smooth_prev_size == size
@@ -677,7 +681,7 @@ static SDL_Texture* tig_video_scalefx_direct(void)
         return tig_video_sfx_texture;
     }
 
-    SDL_GPUTexture* result = tig_scalefx_gpu_render((const uint32_t*)surface->pixels, surface->pitch / 4, w, h);
+    SDL_GPUTexture* result = tig_scalefx_gpu_render((const uint32_t*)surface->pixels, surface->pitch / 4, lit, w, h);
     if (result == NULL) {
         tig_video_sfx_direct = -1;
         return NULL;
@@ -706,6 +710,14 @@ static SDL_Texture* tig_video_scalefx_direct(void)
         SDL_SetTextureScaleMode(tig_video_sfx_texture, SDL_SCALEMODE_LINEAR);
         SDL_SetTextureBlendMode(tig_video_sfx_texture, SDL_BLENDMODE_NONE);
         tig_video_sfx_wrapped = result;
+    }
+
+    if (lit != NULL) {
+        // Not in memory, so there is nothing to compare the next frame with.
+        SDL_free(tig_video_smooth_prev);
+        tig_video_smooth_prev = NULL;
+        tig_video_smooth_prev_size = 0;
+        return tig_video_sfx_texture;
     }
 
     if (tig_video_smooth_prev_size != size) {
@@ -771,7 +783,18 @@ int tig_video_flip(void)
     // presents that instead, so the game's own (dirty-rect) frame stays intact.
     tig_hd_set_frame(NULL, 0, 0, NULL);
     SDL_Surface* unlit_surface = tig_video_state.surface;
-    if (tig_lit25d_mode() != 0 && SDL_BYTESPERPIXEL(unlit_surface->format) == 4) {
+    SDL_GPUTexture* lit_texture = NULL;
+    if (tig_lit25d_mode() != 0
+        && SDL_BYTESPERPIXEL(unlit_surface->format) == 4
+        && tig_video_smooth == 3
+        && tig_video_sfx_attach()
+        && tig_lit25d_can_share()) {
+        // The lit frame never leaves the GPU.
+        TigRect rects[64];
+        int num_rects = tig_window_overlay_rects(unlit_surface->w, unlit_surface->h, rects, 64);
+        lit_texture = tig_lit25d_apply_direct((const uint32_t*)unlit_surface->pixels, unlit_surface->pitch / 4,
+            unlit_surface->w, unlit_surface->h, rects, num_rects);
+    } else if (tig_lit25d_mode() != 0 && SDL_BYTESPERPIXEL(unlit_surface->format) == 4) {
         static SDL_Surface* lit_surface;
         if (lit_surface != NULL && (lit_surface->w != unlit_surface->w || lit_surface->h != unlit_surface->h)) {
             SDL_DestroySurface(lit_surface);
@@ -807,7 +830,7 @@ int tig_video_flip(void)
     bool direct = false;
     if (tig_video_smooth && SDL_BYTESPERPIXEL(tig_video_state.surface->format) == 4) {
         if (tig_video_smooth == 3) {
-            smooth = tig_video_scalefx_direct();
+            smooth = tig_video_scalefx_direct(lit_texture);
             direct = smooth != NULL;
         }
         if (smooth == NULL) {
@@ -1929,6 +1952,7 @@ bool tig_video_window_create(TigInitInfo* init_info)
     SDL_PropertiesID renderer_props = SDL_GetRendererProperties(renderer);
     const char* driver_name = SDL_GetStringProperty(renderer_props, SDL_PROP_RENDERER_NAME_STRING, "");
     tig_debug_printf("TIG Video: Using '%s' driver\n", driver_name);
+    tig_lit25d_set_device((SDL_GPUDevice*)SDL_GetPointerProperty(renderer_props, SDL_PROP_RENDERER_GPU_DEVICE_POINTER, NULL));
 
     // Local tweak: keep the cursor inside the game window in fullscreen so
     // edge scrolling cannot run off to another display or the screen corner.
@@ -2045,6 +2069,9 @@ void tig_video_window_destroy(void)
     tig_video_sfx_wrapped = NULL;
     tig_video_sfx_direct = 0;
     tig_scalefx_exit();
+    // May live on the renderer's device, gone in a moment.
+    tig_lit25d_exit();
+    tig_lit25d_set_device(NULL);
 
     if (tig_video_state.texture != NULL) {
         SDL_DestroyTexture(tig_video_state.texture);

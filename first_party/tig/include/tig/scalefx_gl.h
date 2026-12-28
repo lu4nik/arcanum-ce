@@ -27,7 +27,8 @@ void tig_scalefx_gpu_exit(void);
 struct SDL_GPUDevice;
 struct SDL_GPUTexture;
 bool tig_scalefx_gpu_attach(struct SDL_GPUDevice* device, const char* shader_dir);
-struct SDL_GPUTexture* tig_scalefx_gpu_render(const uint32_t* src, int src_pitch_px, int w, int h);
+// src_tex = the frame when it is already on the device (then src is not read).
+struct SDL_GPUTexture* tig_scalefx_gpu_render(const uint32_t* src, int src_pitch_px, struct SDL_GPUTexture* src_tex, int w, int h);
 
 #ifdef __cplusplus
 }

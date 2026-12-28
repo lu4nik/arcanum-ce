@@ -11,6 +11,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "tig/rect.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -122,6 +124,15 @@ void tig_lit25d_set_provider(TigLit25dProvider provider);
 // Lights `src` into `dst` (same size, XRGB8888). Returns false when the pass is
 // unavailable; `dst` is then untouched.
 bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint32_t* dst, int dst_pitch_px);
+
+// Direct path: the lighting runs on the SDL "gpu" renderer's own device and
+// the lit frame stays there, for the ScaleFX passes to read. `keep` =
+// interface windows, left unlit. NULL when there is nothing to light.
+struct SDL_GPUDevice;
+struct SDL_GPUTexture;
+void tig_lit25d_set_device(struct SDL_GPUDevice* device);
+bool tig_lit25d_can_share(void);
+struct SDL_GPUTexture* tig_lit25d_apply_direct(const uint32_t* src, int src_pitch_px, int w, int h, const TigRect* keep, int num_keep);
 
 // HD floor tiles: `layers` RGBA images of w x h, one per slot (slot + 1 is
 // what the game writes into the low 16 bits of a floor pixel's G-buffer code).

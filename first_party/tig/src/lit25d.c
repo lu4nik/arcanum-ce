@@ -65,6 +65,9 @@ typedef struct LitUniforms {
 } LitUniforms;
 
 static SDL_GPUDevice* lit_device;
+// The SDL renderer's device, when it has one we can use (see
+// tig_lit25d_apply_direct()).
+static SDL_GPUDevice* lit_shared_device;
 static SDL_GPUGraphicsPipeline* lit_geo_pipeline;
 static SDL_GPUGraphicsPipeline* lit_light_pipeline;
 static SDL_GPUGraphicsPipeline* lit_hd_pipeline;
@@ -212,11 +215,24 @@ static SDL_GPUGraphicsPipeline* lit_pipeline(SDL_GPUShader* vs, SDL_GPUShader* f
 
 static bool lit_snap_ready[2]; // lit_snap (below) is filled for that frame
 
+// Frames still on their way back to memory.
+static void lit_drop_fences(void)
+{
+    for (int i = 0; i < 2; i++) {
+        if (lit_fence[i] != NULL) {
+            SDL_WaitForGPUFences(lit_device, true, &lit_fence[i], 1);
+            SDL_ReleaseGPUFence(lit_device, lit_fence[i]);
+            lit_fence[i] = NULL;
+        }
+    }
+}
+
 static void lit_release(void)
 {
     if (lit_device == NULL) {
         return;
     }
+    lit_drop_fences();
     SDL_GPUTexture** textures[] = { &lit_color_tex, &lit_out_tex, &lit_gbuf_tex, &lit_geo_tex };
     for (size_t i = 0; i < SDL_arraysize(textures); i++) {
         if (*textures[i] != NULL) {
@@ -261,6 +277,13 @@ static SDL_GPUTransferBuffer* lit_transfer(SDL_GPUTransferBufferUsage usage, int
     return SDL_CreateGPUTransferBuffer(lit_device, &info);
 }
 
+static bool lit_setup(void);
+
+void tig_lit25d_set_device(SDL_GPUDevice* device)
+{
+    lit_shared_device = device;
+}
+
 static bool lit_init(void)
 {
     if (lit_ready) {
@@ -270,6 +293,17 @@ static bool lit_init(void)
         return false;
     }
     lit_failed = true;
+
+    if (lit_shared_device != NULL) {
+        lit_device = lit_shared_device;
+        if (lit_setup()) {
+            lit_failed = false;
+            lit_ready = true;
+            SDL_Log("Lit25d: ready on the renderer's device (%s)", SDL_GetGPUDeviceDriver(lit_device));
+            return true;
+        }
+        lit_shared_device = NULL;
+    }
 
     lit_device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_MSL
 #if defined(_WIN32)
@@ -282,7 +316,19 @@ static bool lit_init(void)
         SDL_Log("Lit25d: no GPU device: %s", SDL_GetError());
         return false;
     }
+    if (!lit_setup()) {
+        return false;
+    }
 
+    lit_failed = false;
+    lit_ready = true;
+    SDL_Log("Lit25d: ready (%s)", SDL_GetGPUDeviceDriver(lit_device));
+    return true;
+}
+
+// Pipelines and samplers on lit_device.
+static bool lit_setup(void)
+{
     SDL_GPUShader* vs = lit_shader("lit25d_vert", lit25d_vert_msl, lit25d_vert_hlsl, true, 0);
     SDL_GPUShader* geo = lit_shader("lit25d_geo", lit25d_geo_msl, lit25d_geo_hlsl, false, 1);
     SDL_GPUShader* light = lit_shader("lit25d_light", lit25d_light_msl, lit25d_light_hlsl, false, 3);
@@ -323,10 +369,6 @@ static bool lit_init(void)
         tig_lit25d_exit();
         return false;
     }
-
-    lit_failed = false;
-    lit_ready = true;
-    SDL_Log("Lit25d: ready (%s)", SDL_GetGPUDeviceDriver(lit_device));
     return true;
 }
 
@@ -338,13 +380,7 @@ static bool lit_targets(int w, int h, int gw, int gh)
         if (lit_color_up != NULL) SDL_ReleaseGPUTransferBuffer(lit_device, lit_color_up);
         if (lit_down != NULL) SDL_ReleaseGPUTransferBuffer(lit_device, lit_down);
         if (lit_down2 != NULL) SDL_ReleaseGPUTransferBuffer(lit_device, lit_down2);
-        for (int i = 0; i < 2; i++) {
-            if (lit_fence[i] != NULL) {
-                SDL_WaitForGPUFences(lit_device, true, &lit_fence[i], 1);
-                SDL_ReleaseGPUFence(lit_device, lit_fence[i]);
-                lit_fence[i] = NULL;
-            }
-        }
+        lit_drop_fences();
         lit_color_tex = lit_texture(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, w, h, false);
         lit_out_tex = lit_texture(SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, w, h, true);
         lit_color_up = lit_transfer(SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, w * h * 4);
@@ -1035,45 +1071,43 @@ static void lit_snapshot(int slot, int w, int h)
     lit_snap_ready[slot] = true;
 }
 
-bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint32_t* dst, int dst_pitch_px)
+static Uint64 lit_bench_gbuf;
+
+// Lights the frame into lit_out_tex. Returns the command buffer (not submitted
+// yet), or NULL when there is nothing to light.
+static SDL_GPUCommandBuffer* lit_encode(const uint32_t* src, int src_pitch_px, int w, int h)
 {
     if (lit_mode == 0 || lit_provider == NULL) {
-        return false;
+        return NULL;
     }
 
     memset(&lit_frame, 0, sizeof(lit_frame));
     if (!lit_provider(&lit_frame) || lit_frame.gbuf == NULL || lit_frame.width <= 0 || lit_frame.height <= 0) {
-        return false;
+        return NULL;
     }
 
     if (!lit_init()) {
         lit_mode = 0;
-        return false;
+        return NULL;
     }
 
     if (!lit_targets(w, h, lit_frame.width, lit_frame.height)) {
-        return false;
+        return NULL;
     }
-    static int bench = -1;
-    static Uint64 b_cpu, b_wait, b_copy, b_gbuf;
-    static int b_n;
-    if (bench < 0) bench = SDL_getenv("ARCANUM_FLIP_BENCH") != NULL;
-    Uint64 t0 = SDL_GetTicksNS();
-
     lit_place_lamps(src, src_pitch_px, w, h);
     lit_budget_lights();
     lit_fill_uniforms();
 
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(lit_device);
     if (cmd == NULL) {
-        return false;
+        return NULL;
     }
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     lit_upload(copy, lit_color_up, lit_color_tex, src, src_pitch_px, w, h, false);
     Uint64 tg = SDL_GetTicksNS();
     lit_upload(copy, lit_gbuf_up, lit_gbuf_tex, lit_frame.gbuf, lit_frame.gbuf_pitch, lit_frame.width, lit_frame.height, true);
-    b_gbuf += SDL_GetTicksNS() - tg;
+    lit_bench_gbuf += SDL_GetTicksNS() - tg;
     SDL_EndGPUCopyPass(copy);
 
     // Pass 1: geometry.
@@ -1112,7 +1146,86 @@ bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint3
         SDL_EndGPURenderPass(rp);
     }
 
-    copy = SDL_BeginGPUCopyPass(cmd);
+    return cmd;
+}
+
+// Local test aid (ARCANUM_FLIP_BENCH=1): t0..t1 is work, t1..t2 waiting.
+static void lit_bench(Uint64 t0, Uint64 t1, Uint64 t2)
+{
+    static int bench = -1;
+    static Uint64 b_cpu, b_wait;
+    static int b_n;
+    if (bench < 0) bench = SDL_getenv("ARCANUM_FLIP_BENCH") != NULL;
+    if (!bench) {
+        return;
+    }
+    b_cpu += t1 - t0;
+    b_wait += t2 - t1;
+    if (++b_n == 300) {
+        SDL_Log("Lit bench: cpu+upload %.2f ms (G-buffer %.2f), gpu wait %.2f ms, lights %d", b_cpu / 3e8, lit_bench_gbuf / 3e8, b_wait / 3e8, lit_frame.num_lights);
+        b_cpu = b_wait = lit_bench_gbuf = 0;
+        b_n = 0;
+    }
+}
+
+SDL_GPUTexture* tig_lit25d_apply_direct(const uint32_t* src, int src_pitch_px, int w, int h, const TigRect* keep, int num_keep)
+{
+    Uint64 t0 = SDL_GetTicksNS();
+    SDL_GPUCommandBuffer* cmd = lit_encode(src, src_pitch_px, w, h);
+    if (cmd == NULL) {
+        return NULL;
+    }
+
+    // Interface windows over the world stay as they were.
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    for (int r = 0; r < num_keep; r++) {
+        int x0 = SDL_max(keep[r].x, 0);
+        int y0 = SDL_max(keep[r].y, 0);
+        int x1 = SDL_min(keep[r].x + keep[r].width, w);
+        int y1 = SDL_min(keep[r].y + keep[r].height, h);
+        if (x0 >= x1 || y0 >= y1) {
+            continue;
+        }
+        SDL_GPUTextureLocation from;
+        SDL_GPUTextureLocation to;
+        SDL_zero(from);
+        from.texture = lit_color_tex;
+        from.x = (Uint32)x0;
+        from.y = (Uint32)y0;
+        to = from;
+        to.texture = lit_out_tex;
+        SDL_CopyGPUTextureToTexture(copy, &from, &to, (Uint32)(x1 - x0), (Uint32)(y1 - y0), 1, false);
+    }
+    SDL_EndGPUCopyPass(copy);
+
+    // Same queue as the passes that sample it, so there is nothing to wait for.
+    if (!SDL_SubmitGPUCommandBuffer(cmd)) {
+        return NULL;
+    }
+
+    lit_snapshot(0, w, h);
+    tig_hd_set_frame(lit_snap_ready[0] ? lit_snap[0] : NULL, w, h, lit_snap_world[0]);
+    // A frame read back earlier (other filter) is too old to show later.
+    lit_drop_fences();
+    Uint64 t1 = SDL_GetTicksNS();
+    lit_bench(t0, t1, t1);
+    return lit_out_tex;
+}
+
+bool tig_lit25d_can_share(void)
+{
+    return lit_mode != 0 && lit_init() && lit_device == lit_shared_device;
+}
+
+bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint32_t* dst, int dst_pitch_px)
+{
+    Uint64 t0 = SDL_GetTicksNS();
+    SDL_GPUCommandBuffer* cmd = lit_encode(src, src_pitch_px, w, h);
+    if (cmd == NULL) {
+        return false;
+    }
+
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     {
         SDL_GPUTextureRegion region;
         SDL_GPUTextureTransferInfo dst_info;
@@ -1159,16 +1272,7 @@ bool tig_lit25d_apply(const uint32_t* src, int src_pitch_px, int w, int h, uint3
     SDL_ReleaseGPUFence(lit_device, lit_fence[show]);
     lit_fence[show] = NULL;
     Uint64 t2 = SDL_GetTicksNS();
-    if (bench) {
-        b_cpu += t1 - t0;
-        b_wait += t2 - t1;
-        if (++b_n == 300) {
-            SDL_Log("Lit bench: cpu+upload %.2f ms (G-buffer %.2f), gpu wait %.2f ms, lights %d", b_cpu / 3e8, b_gbuf / 3e8, b_wait / 3e8, lit_frame.num_lights);
-            b_cpu = b_wait = b_gbuf = 0;
-            b_n = 0;
-        }
-    }
-    (void)b_copy;
+    lit_bench(t0, t1, t2);
 
     SDL_GPUTransferBuffer* tb = show == 0 ? lit_down : lit_down2;
     const uint8_t* down = (const uint8_t*)SDL_MapGPUTransferBuffer(lit_device, tb, false);
@@ -1225,7 +1329,9 @@ void tig_lit25d_exit(void)
     if (lit_hd_downbuf != NULL) SDL_ReleaseGPUTransferBuffer(lit_device, lit_hd_downbuf);
     lit_hd_upbuf = lit_hd_downbuf = NULL;
     lit_hd_w = lit_hd_h = 0;
-    SDL_DestroyGPUDevice(lit_device);
+    if (lit_device != lit_shared_device) {
+        SDL_DestroyGPUDevice(lit_device);
+    }
     lit_device = NULL;
     lit_ready = false;
 }
