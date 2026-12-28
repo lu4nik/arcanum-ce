@@ -25,6 +25,11 @@ extern "C" {
 // next row), or 0 when the atlas is full.
 uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd);
 
+// Out of room: gives up what is on this atlas page and goes on there.
+#define TIG_HD_PAGES 12
+void tig_hd_start_page(int page);
+int tig_hd_page(void);
+
 // Forgets all sprites.
 void tig_hd_reset(void);
 bool tig_hd_has_sprites(void);

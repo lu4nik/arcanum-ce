@@ -500,7 +500,10 @@ static void object_slide_ping(void)
         }
 
         int since = (int)tig_timer_between(slide->start, now);
-        float left = object_slide_enabled ? 1.0f - (float)since / (float)slide->duration : 0.0f;
+        // Most of the way is covered around the moment the pose changes, so
+        // that a planted foot stays put for longer.
+        float left = (float)since / (float)slide->duration;
+        left = object_slide_enabled ? 1.0f - (left - 0.2f) / 0.6f : 0.0f;
         left = SDL_clamp(left, 0.0f, 1.0f);
         int dx = (int)SDL_lroundf(slide->from_x * left);
         int dy = (int)SDL_lroundf(slide->from_y * left);

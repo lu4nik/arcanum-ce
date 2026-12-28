@@ -445,6 +445,18 @@ int sub_502E50(tig_art_id_t art_id, int x, int y, unsigned int* color_ptr);
 int sub_502FD0(tig_art_id_t art_id, int x, int y);
 int tig_art_anim_data(tig_art_id_t art_id, TigArtAnimData* data);
 int tig_art_frame_data(tig_art_id_t art_id, TigArtFrameData* data);
+
+// Local experiment (HD sprites): a frame as it is in the art file.
+typedef struct TigArtSource {
+    int width;
+    int height;
+    const uint8_t* pixels; // Palette indices, 0 = transparent. Valid until the next art call.
+    const uint32_t* base_palette; // The file's first palette (engine colors).
+    const uint32_t* palette; // The one this id is drawn with.
+    bool flip; // Drawn mirrored.
+} TigArtSource;
+
+int tig_art_source(tig_art_id_t art_id, TigArtSource* source);
 int sub_503340(tig_art_id_t art_id, uint8_t* dst, int pitch);
 int sub_5033E0(tig_art_id_t art_id, int a2, int a3);
 int tig_art_size(tig_art_id_t art_id, int* width_ptr, int* height_ptr);

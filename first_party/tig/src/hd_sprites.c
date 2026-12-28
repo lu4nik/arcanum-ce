@@ -8,7 +8,7 @@
 #include "lit25d_shaders.h"
 
 #define HD_PAGE 1024
-#define HD_PAGES 12
+#define HD_PAGES TIG_HD_PAGES
 
 typedef struct HdUpload {
     int page;
@@ -48,6 +48,9 @@ static int hd_w;
 static int hd_h;
 static bool hd_failed;
 
+// All pages have been used once; the caller picks the next one.
+static bool hd_wrapped;
+
 static void hd_drop_uploads(void)
 {
     while (hd_uploads != NULL) {
@@ -60,8 +63,21 @@ static void hd_drop_uploads(void)
     hd_uploads_tail = &hd_uploads;
 }
 
+void tig_hd_start_page(int page)
+{
+    hd_page = page;
+    hd_shelf_x = hd_shelf_y = hd_shelf_h = 0;
+    hd_wrapped = true;
+}
+
+int tig_hd_page(void)
+{
+    return hd_page;
+}
+
 void tig_hd_reset(void)
 {
+    hd_wrapped = false;
     hd_drop_uploads();
     hd_page = hd_shelf_x = hd_shelf_y = hd_shelf_h = hd_count = 0;
 }
@@ -87,7 +103,7 @@ uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd)
         hd_shelf_h = 0;
     }
     if (hd_shelf_y + gh > HD_PAGE) {
-        if (hd_page + 1 >= HD_PAGES) {
+        if (hd_wrapped || hd_page + 1 >= HD_PAGES) {
             return 0;
         }
         hd_page++;

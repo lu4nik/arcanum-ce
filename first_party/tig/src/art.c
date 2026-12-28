@@ -1209,6 +1209,44 @@ int tig_art_anim_data(tig_art_id_t art_id, TigArtAnimData* data)
 }
 
 // 0x5031C0
+int tig_art_source(tig_art_id_t art_id, TigArtSource* source)
+{
+    int index = sub_51AA90(art_id);
+    if (index == -1) {
+        return TIG_ERR_GENERIC;
+    }
+
+    TigArtCacheEntry* entry = &(tig_art_cache_entries[index]);
+    int rotation = tig_art_id_rotation_get(art_id);
+    int frame = tig_art_id_frame_get(art_id);
+    int palette = tig_art_id_palette_get(art_id);
+    if (rotation < 0 || rotation >= MAX_ROTATIONS || frame < 0 || frame >= entry->hdr.num_frames
+        || entry->hdr.frames_tbl[rotation] == NULL || entry->hdr.pixels_tbl[rotation] == NULL) {
+        return TIG_ERR_GENERIC;
+    }
+
+    const TigPalette* base = NULL;
+    for (int i = 0; i < MAX_PALETTES && base == NULL; i++) {
+        base = entry->hdr.palette_tbl[i];
+    }
+    if (base == NULL) {
+        return TIG_ERR_GENERIC;
+    }
+    const TigPalette* used = palette >= 0 && palette < MAX_PALETTES ? entry->hdr.palette_tbl[palette] : NULL;
+
+    const uint8_t* pixels = entry->hdr.pixels_tbl[rotation];
+    for (int i = 0; i < frame; i++) {
+        pixels += entry->hdr.frames_tbl[rotation][i].width * entry->hdr.frames_tbl[rotation][i].height;
+    }
+    source->width = entry->hdr.frames_tbl[rotation][frame].width;
+    source->height = entry->hdr.frames_tbl[rotation][frame].height;
+    source->pixels = pixels;
+    source->base_palette = base->colors;
+    source->palette = used != NULL ? used->colors : base->colors;
+    source->flip = (tig_art_id_flags_get(art_id) & 0x1) != 0;
+    return TIG_OK;
+}
+
 int tig_art_frame_data(tig_art_id_t art_id, TigArtFrameData* data)
 {
     int cache_entry_index;
