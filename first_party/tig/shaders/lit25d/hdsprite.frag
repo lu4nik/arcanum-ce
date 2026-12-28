@@ -18,7 +18,7 @@ layout(std140, set = 3, binding = 0) uniform HdUniforms {
     vec4 u_world;  // pixel -> world x, y (mod 4096), z = time
     vec4 u_veil;   // colour of fog and smoke, mean 1; w = lamps
     vec4 u_lamp[16]; // xy = flame (frame), z = strength: the lamps inside the house in view
-    vec4 u_air; // y = how much floats in the open air, z = night
+    vec4 u_air; // y = how much floats in the open air, z = night, w = mist
 };
 layout(location = 0) out vec4 frag;
 
@@ -150,7 +150,7 @@ vec3 air(vec2 at, float amount) {
         + dust_layer(v, 256.0, 1.0, 71.0, vec2(-24.0, -9.0)) * 0.42;
     return mix(vec3(1.0, 0.97, 0.90), vec3(0.72, 0.82, 1.0) * 0.40, u_air.z) * amount * sum * 1.7;
 }
-// And wisps of haze that wander low over the ground whatever the weather,
+// And wisps of haze that wander low over the ground, mornings and evenings,
 // now here, now there: thin smoke or mist, a little cooler than the ground.
 vec4 wisps(vec2 at) {
     vec2 v = (at + u_world.xy) * vec2(1.0, 2.0);
@@ -161,7 +161,7 @@ vec4 wisps(vec2 at) {
     where += 0.16 * sin(t * 0.09 + 6.3 * noise(v / 512.0 + 5.0, 8.0) * 2.0);
     vec2 s = v / 64.0 - vec2(t * 0.14, t * 0.05) + warp * 2.2;
     float shape = 0.62 * noise(s, 64.0) + 0.26 * noise(s * 2.0 + 7.0, 128.0) + 0.12 * noise(s * 4.0 + 11.0, 256.0);
-    float a = smoothstep(0.42, 0.80, where) * smoothstep(0.30, 0.78, shape);
+    float a = smoothstep(0.46, 0.84, where) * smoothstep(0.30, 0.78, shape);
     return vec4(mix(vec3(0.62, 0.65, 0.69), vec3(0.27, 0.33, 0.45), u_air.z), a);
 }
 
@@ -255,10 +255,10 @@ void main() {
     res = mix(res, front.rgb, front.a);
     // Rooms only (top bit, lit_snapshot).
     if (u_veil.w > 0.0 && (texelFetch(u_id, p, 0).g >> 31) != 0u) res += dust((vec2(p3) + 0.5) / 3.0);
-    if (u_air.y > 0.01 && (texelFetch(u_id, p, 0).g >> 31) == 0u) {
+    if (u_air.w > 0.01 && (texelFetch(u_id, p, 0).g >> 31) == 0u) {
         // Thickest on the ground; people and walls stand out of it.
         vec4 w = wisps((vec2(p3) + 0.5) / 3.0);
-        res = mix(res, w.rgb, w.a * u_air.y * (c.y == 1u ? 0.34 : (c.y == 60000u ? 0.10 : 0.22)));
+        res = mix(res, w.rgb, w.a * u_air.w * (c.y == 1u ? 0.26 : (c.y == 60000u ? 0.08 : 0.17)));
         res += (hash(vec2(p3) + 5.0, 4096.0) - 0.5) / 255.0;
     }
     if (u_air.y > 0.01) res += air((vec2(p3) + 0.5) / 3.0, u_air.y * ((texelFetch(u_id, p, 0).g >> 31) != 0u ? 0.35 : 1.0));

@@ -21,6 +21,7 @@ bool weather_enabled(void);
 
 // Ground fog, 0..1.
 float weather_fog(void);
+float weather_mist(void);
 
 // Dust motes in the wind for the climate here: 0 none, 1 normal, up to 3.
 

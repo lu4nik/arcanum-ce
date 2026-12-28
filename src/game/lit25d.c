@@ -502,6 +502,7 @@ static bool lit25d_provide(TigLit25dFrame* frame)
         frame->grade[2] = (1.0f - 0.15f * golden) * (1.0f + 0.08f * night);
         frame->wet = weather_wetness();
         frame->fog = weather_fog();
+        frame->mist = weather_mist();
         weather_world_offset(-(float)LIT25D_MARGIN, -(float)LIT25D_MARGIN, &frame->world_x, &frame->world_y);
     }
 
@@ -531,8 +532,8 @@ static bool lit25d_provide(TigLit25dFrame* frame)
                     }
                 }
             }
-            tig_debug_printf("Lit25d: %02d:%02d ambient %.2f sun %.2f dir %.2f %.2f %.2f reach %.0f gbuf %d/%d\n",
-                datetime_current_hour(), datetime_current_minute(),
+            tig_debug_printf("Lit25d: mist %.2f %02d:%02d ambient %.2f sun %.2f dir %.2f %.2f %.2f reach %.0f gbuf %d/%d\n",
+                frame->mist, datetime_current_hour(), datetime_current_minute(),
                 frame->ambient, frame->sun,
                 frame->sun_dir[0], frame->sun_dir[1], frame->sun_dir[2], frame->sun_reach,
                 filled, filled_margin);

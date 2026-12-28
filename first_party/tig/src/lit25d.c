@@ -860,6 +860,8 @@ static void lit_snapshot(int slot, int w, int h)
     // it out, fog hides it.
     lit_snap_world[slot][TIG_HD_FLAMES_AT + 1] = no_air ? 0.0f : (1.0f - SDL_min(lit_frame.wet * 1.5f, 1.0f)) * (1.0f - 0.7f * lit_frame.fog);
     lit_snap_world[slot][TIG_HD_FLAMES_AT + 2] = lit_frame.night;
+    // Mist; the factory quarter always has a little.
+    lit_snap_world[slot][TIG_HD_FLAMES_AT + 3] = lit_snap_world[slot][TIG_HD_FLAMES_AT + 1] * SDL_max(lit_frame.mist, 0.3f * lit_frame.smog);
 
     if (lit_snap_size[slot] != need) {
         SDL_free(lit_snap[slot]);

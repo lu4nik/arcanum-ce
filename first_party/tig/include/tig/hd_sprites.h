@@ -22,7 +22,7 @@ extern "C" {
 #define TIG_HD_SOFT 0x40000000u
 #define TIG_HD_MAX_SIDE 1022
 // `world` of tig_hd_set_frame: 8 numbers; x, y, strength, 0 of each lamp; the
-// number of flames that glow, how much floats in the air, night, 0; x, y, strength, reach of each flame.
+// number of flames that glow, how much floats in the air, night, mist; x, y, strength, reach of each flame.
 #define TIG_HD_MAX_LAMPS 16
 #define TIG_HD_MAX_FLAMES 32
 #define TIG_HD_FLAMES_AT (8 + TIG_HD_MAX_LAMPS * 4)

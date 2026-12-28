@@ -95,8 +95,8 @@ void weather_resize(tig_window_handle_t iso_window_handle)
     weather_num_drops = 0;
 }
 
-// Rain amount for a 4-hour block of game time: about one block in four is
-// rainy, with its own strength.
+// Rain amount for a 3-hour block of game time: about one block in twelve is
+// rainy, with its own strength, so most days stay dry.
 static float weather_block(int index)
 {
     uint32_t h = (uint32_t)index * 2654435761u;
@@ -107,10 +107,10 @@ static float weather_block(int index)
     h ^= h >> 15;
 
     float u = (float)(h & 0xFFFF) / 65535.0f;
-    if (u < 0.75f) {
+    if (u < 0.92f) {
         return 0.0f;
     }
-    return 0.45f + (u - 0.75f) / 0.25f * 0.55f;
+    return 0.35f + (u - 0.92f) / 0.08f * 0.65f;
 }
 
 static float weather_forecast(void)
@@ -118,8 +118,8 @@ static float weather_forecast(void)
     int day = datetime_get_day_since_reference_date();
     int hour = datetime_current_hour();
     int minute = datetime_current_minute();
-    int index = day * 6 + hour / 4;
-    float p = (float)((hour % 4) * 60 + minute) / 240.0f;
+    int index = day * 8 + hour / 3;
+    float p = (float)((hour % 3) * 60 + minute) / 180.0f;
 
     // Blend into the next block over its last quarter.
     float t = p < 0.75f ? 0.0f : (p - 0.75f) / 0.25f;
@@ -142,7 +142,7 @@ typedef struct WeatherClimate {
 
 static WeatherClimate weather_climate(void)
 {
-    WeatherClimate c = { 1.0f, 0.33f, false };
+    WeatherClimate c = { 1.0f, 0.12f, false };
     int64_t pc_obj = player_get_local_pc_obj();
     if (pc_obj == OBJ_HANDLE_NULL) {
         return c;
@@ -169,12 +169,12 @@ static WeatherClimate weather_climate(void)
         break;
     case TERRAIN_TYPE_SWAMPS:
         c.rain = 1.2f;
-        c.fog = 0.66f;
+        c.fog = 0.35f;
         break;
     case TERRAIN_TYPE_TROPICAL_JUNGLE:
     case TERRAIN_TYPE_TROPICAL_MOUNTAINS:
         c.rain = 1.4f;
-        c.fog = 0.5f;
+        c.fog = 0.25f;
         break;
     default:
         break;
@@ -182,7 +182,7 @@ static WeatherClimate weather_climate(void)
     return c;
 }
 
-static WeatherClimate weather_here = { 1.0f, 0.33f, false };
+static WeatherClimate weather_here = { 1.0f, 0.12f, false };
 // What the drops on screen are: snowflakes or raindrops.
 static bool weather_drops_snow;
 
@@ -219,7 +219,7 @@ static float weather_target(void)
     }
 }
 
-// Morning fog on about one day in three: it gathers after 2:00, is thickest
+// Morning fog on about one day in eight: it gathers after 2:00, is thickest
 // around dawn and lifts by 10:00. Not while it rains.
 static float weather_fog_forecast(void)
 {
@@ -676,6 +676,31 @@ float weather_wetness(void)
 bool weather_enabled(void)
 {
     return weather_get_mode() != 0;
+}
+
+// Thin mist wandering over the ground, whatever the weather: mornings and
+// evenings, some more than others, and next to none at midday.
+float weather_mist(void)
+{
+    if (!map_is_valid() || map_current_map() != map_by_type(MAP_TYPE_START_MAP)) {
+        return 0.0f;
+    }
+
+    float t = (float)datetime_current_hour() + (float)datetime_current_minute() / 60.0f;
+    float evening = t < 13.0f ? 0.0f : 1.0f;
+    // Hours from the middle of the misty time, 6:30 and 20:00.
+    float d = (t - (evening > 0.0f ? 20.0f : 6.5f)) / 2.6f;
+    float peak = SDL_expf(-d * d);
+    float night = t < 6.5f || t > 20.0f ? 0.25f : 0.05f;
+
+    // Changes at 13:00 and 0:00, when there is little of it.
+    uint32_t h = (uint32_t)(datetime_get_day_since_reference_date() * 2) + (evening > 0.0f ? 1u : 0u);
+    h = h * 0x9E3779B1u + 0x2545F491u;
+    h ^= h >> 15;
+    h *= 0x85EBCA6Bu;
+    h ^= h >> 13;
+    float u = (float)(h & 0xFFFF) / 65535.0f;
+    return SDL_max(peak * (0.35f + 0.65f * u), night);
 }
 
 float weather_fog(void)
