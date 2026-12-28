@@ -25,6 +25,12 @@ vec4 hd(uint id, ivec2 sub) {
     return texelFetch(u_hd, ivec3(int(id & 1023u) * 3 + hx, int((id >> 10) & 1023u) * 3 + sub.y, int((id >> 20) & 255u)), 0);
 }
 
+// Whether the original sprite covers this game pixel: the lowest alpha bit of
+// the middle HD pixel (lit25d_hd_run).
+bool solid(uint id) {
+    return (int(hd(id, ivec2(1)).a * 255.0 + 0.5) & 1) != 0;
+}
+
 void main() {
     ivec2 p3 = ivec2(gl_FragCoord.xy);
     ivec2 p = p3 / 3;
@@ -65,8 +71,15 @@ void main() {
             if (d.x == 0u) continue;
             uint here = shift_id(d.x, -o);
             if (here == c.x) continue;
-            bool is_front = d.y > front_order;
-            if (!is_front && (own.a > 0.99 || d.y > c.y)) continue;
+            // Two sprites that overlap show which is in front, whatever their
+            // feet say (a lantern on a wall, a coat rack close to it).
+            bool over = d.y > c.y;
+            if (c.x != 0u) {
+                if (solid(here)) over = false;
+                else if (solid(shift_id(c.x, o))) over = true;
+            }
+            bool is_front = over && (front.a == 0.0 || d.y > front_order);
+            if (!is_front && (own.a > 0.99 || over)) continue;
             vec4 h = hd(here, sub);
             if (h.a <= (is_front ? 0.02 : back.a)) continue;
             vec4 r = texelFetch(u_ratio, p + o, 0);

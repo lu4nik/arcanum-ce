@@ -1159,6 +1159,12 @@ int sub_502FD0(tig_art_id_t art_id, int x, int y)
         }
     }
 
+    // The pose on the screen can be another one than the object's own.
+    if (x < 0 || x >= tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[rotation][frame].width
+        || y < 0 || y >= tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[rotation][frame].height) {
+        return TIG_ERR_GENERIC;
+    }
+
     index = y * tig_art_cache_entries[cache_entry_index].hdr.frames_tbl[rotation][frame].width + x;
     if (tig_art_cache_entries[cache_entry_index].pixels_tbl[rotation][frame][index] < 2) {
         return TIG_ERR_GENERIC;
@@ -5346,6 +5352,51 @@ int art_blit(int cache_entry_index, TigArtBlitInfo* blit_info)
     return TIG_OK;
 }
 
+static int tig_art_between;
+
+void tig_art_between_set(int step)
+{
+    tig_art_between = step;
+}
+
+int tig_art_between_get(void)
+{
+    return tig_art_between;
+}
+
+// "art\\critter\\x.art" -> "art\\tween\\critter\\x1.art"
+static bool tig_art_between_path(char* path, size_t maxlen, int step)
+{
+    char tmp[TIG_MAX_PATH];
+    size_t len = strlen(path);
+
+    if (len < 9 || SDL_strncasecmp(path, "art\\", 4) != 0) {
+        return false;
+    }
+    SDL_snprintf(tmp, sizeof(tmp), "art\\tween\\%.*s%d.art", (int)(len - 8), path + 4, step);
+    return SDL_strlcpy(path, tmp, maxlen) < maxlen;
+}
+
+bool tig_art_between_exists(tig_art_id_t art_id)
+{
+    // The last answers, by art id without frame, rotation and palette.
+    static struct {
+        tig_art_id_t art_id;
+        bool exists;
+    } known[256];
+    char path[TIG_MAX_PATH];
+
+    art_id = tig_art_id_frame_set(tig_art_id_rotation_set(tig_art_id_palette_set(art_id, 0), 0), 0);
+    unsigned int k = ((uint32_t)art_id * 2654435761u) >> 24;
+    if (known[k].art_id != art_id) {
+        known[k].art_id = art_id;
+        known[k].exists = tig_art_build_path(art_id, path, sizeof(path)) == TIG_OK
+            && tig_art_between_path(path, sizeof(path), 1)
+            && tig_file_exists(path, NULL);
+    }
+    return known[k].exists;
+}
+
 // 0x51AA90
 int sub_51AA90(tig_art_id_t art_id)
 {
@@ -5354,6 +5405,9 @@ int sub_51AA90(tig_art_id_t art_id)
 
     if (tig_art_build_path(art_id, path, sizeof(path)) != TIG_OK) {
         return -1;
+    }
+    if (tig_art_between != 0) {
+        tig_art_between_path(path, sizeof(path), tig_art_between);
     }
 
     if (dword_604714 < tig_art_cache_entries_length

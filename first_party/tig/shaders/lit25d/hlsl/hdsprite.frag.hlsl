@@ -1,6 +1,6 @@
 cbuffer HdUniforms : register(b0, space3)
 {
-    int4 _51_u_size : packoffset(c0);
+    int4 _55_u_size : packoffset(c0);
 };
 
 Texture2D<uint4> u_id : register(t1, space2);
@@ -27,35 +27,35 @@ struct SPIRV_Cross_Output
 
 uint2 id_at(int2 p)
 {
-    bool _34 = p.x < 0;
-    bool _42;
-    if (!_34)
+    bool _38 = p.x < 0;
+    bool _46;
+    if (!_38)
     {
-        _42 = p.y < 0;
+        _46 = p.y < 0;
     }
     else
     {
-        _42 = _34;
+        _46 = _38;
     }
-    bool _56;
-    if (!_42)
+    bool _60;
+    if (!_46)
     {
-        _56 = p.x >= _51_u_size.x;
+        _60 = p.x >= _55_u_size.x;
     }
     else
     {
-        _56 = _42;
+        _60 = _46;
     }
-    bool _65;
-    if (!_56)
+    bool _69;
+    if (!_60)
     {
-        _65 = p.y >= _51_u_size.y;
+        _69 = p.y >= _55_u_size.y;
     }
     else
     {
-        _65 = _56;
+        _69 = _60;
     }
-    if (_65)
+    if (_69)
     {
         return uint2(0u, 0u);
     }
@@ -64,32 +64,39 @@ uint2 id_at(int2 p)
 
 float4 hd(uint id, int2 sub)
 {
-    int _113;
+    int _117;
     if ((id >> uint(31)) != 0u)
     {
-        _113 = 2 - sub.x;
+        _117 = 2 - sub.x;
     }
     else
     {
-        _113 = sub.x;
+        _117 = sub.x;
     }
-    int hx = _113;
+    int hx = _117;
     return u_hd.Load(int4(int3((int(id & 1023u) * 3) + hx, (int((id >> uint(10)) & 1023u) * 3) + sub.y, int((id >> uint(20)) & 255u)), 0));
 }
 
 uint shift_id(uint id, int2 o)
 {
-    int _87;
+    int _91;
     if ((id >> uint(31)) != 0u)
     {
-        _87 = -o.x;
+        _91 = -o.x;
     }
     else
     {
-        _87 = o.x;
+        _91 = o.x;
     }
-    int sx = _87;
+    int sx = _91;
     return uint((int(id) + sx) + (o.y * 1024));
+}
+
+bool solid(uint id)
+{
+    uint param = id;
+    int2 param_1 = int2(1, 1);
+    return (int((hd(param, param_1).w * 255.0f) + 0.5f) & 1) != 0;
 }
 
 void frag_main()
@@ -116,65 +123,65 @@ void frag_main()
         float2 a = abs(f);
         float4 sum = 0.0f.xxxx;
         float n = 0.0f;
-        float _315;
-        float _328;
+        float _334;
+        float _347;
         for (int k = 0; k < 4; k++)
         {
             int2 o = int2((k & 1) * s.x, (k >> 1) * s.y);
             int2 param_3 = p + o;
             uint2 d = id_at(param_3);
-            bool _280 = d.x == 0u;
-            bool _307;
-            if (!_280)
+            bool _299 = d.x == 0u;
+            bool _326;
+            if (!_299)
             {
-                bool _286 = c.y == 1u;
-                bool _292;
-                if (_286)
+                bool _305 = c.y == 1u;
+                bool _311;
+                if (_305)
                 {
-                    _292 = d.y == 1u;
+                    _311 = d.y == 1u;
                 }
                 else
                 {
-                    _292 = _286;
+                    _311 = _305;
                 }
-                bool _305;
-                if (!_292)
+                bool _324;
+                if (!_311)
                 {
                     uint param_4 = c.x;
                     int2 param_5 = o;
-                    _305 = d.x == shift_id(param_4, param_5);
+                    _324 = d.x == shift_id(param_4, param_5);
                 }
                 else
                 {
-                    _305 = _292;
+                    _324 = _311;
                 }
-                _307 = !_305;
+                _326 = !_324;
             }
             else
             {
-                _307 = _280;
+                _326 = _299;
             }
-            if (_307)
+            if (_326)
             {
                 continue;
             }
             if ((k & 1) != 0)
             {
-                _315 = a.x;
+                _334 = a.x;
             }
             else
             {
-                _315 = 1.0f - a.x;
+                _334 = 1.0f - a.x;
             }
             if ((k >> 1) != 0)
             {
-                _328 = a.y;
+                _347 = a.y;
             }
             else
             {
-                _328 = 1.0f - a.y;
+                _347 = 1.0f - a.y;
             }
-            float w = _315 * _328;
+            float w = _334 * _347;
             sum += (u_ratio.Load(int3(p + o, 0)) * w);
             n += w;
         }
@@ -184,7 +191,7 @@ void frag_main()
     float4 front = 0.0f.xxxx;
     float4 back = 0.0f.xxxx;
     uint front_order = c.y;
-    float _467;
+    float _518;
     for (int j = -1; j <= 1; j++)
     {
         for (int i = -1; i <= 1; i++)
@@ -203,43 +210,71 @@ void frag_main()
             {
                 continue;
             }
-            bool is_front = d_1.y > front_order;
-            bool _438 = !is_front;
-            bool _454;
-            if (_438)
+            bool over = d_1.y > c.y;
+            if (c.x != 0u)
             {
-                bool _444 = own.w > 0.9900000095367431640625f;
-                bool _453;
-                if (!_444)
+                uint param_9 = here;
+                if (solid(param_9))
                 {
-                    _453 = d_1.y > c.y;
+                    over = false;
                 }
                 else
                 {
-                    _453 = _444;
+                    uint param_10 = c.x;
+                    int2 param_11 = o_1;
+                    uint param_12 = shift_id(param_10, param_11);
+                    if (solid(param_12))
+                    {
+                        over = true;
+                    }
                 }
-                _454 = _453;
+            }
+            bool _494;
+            if (over)
+            {
+                bool _485 = front.w == 0.0f;
+                bool _493;
+                if (!_485)
+                {
+                    _493 = d_1.y > front_order;
+                }
+                else
+                {
+                    _493 = _485;
+                }
+                _494 = _493;
             }
             else
             {
-                _454 = _438;
+                _494 = over;
             }
-            if (_454)
+            bool is_front = _494;
+            bool _496 = !is_front;
+            bool _505;
+            if (_496)
+            {
+                _505 = (own.w > 0.9900000095367431640625f) || over;
+            }
+            else
+            {
+                _505 = _496;
+            }
+            if (_505)
             {
                 continue;
             }
-            uint param_9 = here;
-            int2 param_10 = sub;
-            float4 h = hd(param_9, param_10);
+            uint param_13 = here;
+            int2 param_14 = sub;
+            float4 h = hd(param_13, param_14);
             if (is_front)
             {
-                _467 = 0.0199999995529651641845703125f;
+                _518 = 0.0199999995529651641845703125f;
             }
             else
             {
-                _467 = back.w;
+                _518 = back.w;
             }
-            if (h.w <= _467)
+            if (h.w <= _518)
             {
                 continue;
             }

@@ -59,6 +59,7 @@ typedef struct ObjectBlitInfo {
     int lit_anchor_y;
     int lit_cls;
     bool lit_emit;
+    int between;
 } ObjectBlitInfo;
 
 typedef struct ObjectBlitRectInfo {
@@ -372,10 +373,15 @@ typedef struct ObjectSlide {
     tig_art_id_t shown_aid; // Pose it is drawn with.
     tig_art_id_t next_aid; // Pose the game has set.
     tig_timestamp_t next_at; // When to show it.
+    bool tween; // There are pictures on the way from the last pose to this one.
+    int between; // Which of them is shown, 0 = the pose itself.
 } ObjectSlide;
 
 static ObjectSlide object_slides[SLIDE_MAX];
 static bool object_slide_enabled = true;
+// The picture in between (see tig_art_between_set) the object being drawn shows.
+static int object_blit_between;
+static tig_art_id_t object_blit_between_aid;
 
 static ObjectSlide* object_slide_find(int64_t obj)
 {
@@ -398,6 +404,16 @@ static tig_art_id_t object_slide_aid(int64_t obj)
         return aid;
     }
     return slide->shown_aid;
+}
+
+static int object_slide_between(int64_t obj)
+{
+    ObjectSlide* slide = object_slides_cnt != 0 ? object_slide_find(obj) : NULL;
+    if (slide == NULL || slide->between == 0
+        || slide->shown_aid != (tig_art_id_t)obj_field_int32_get(obj, OBJ_F_CURRENT_AID)) {
+        return 0;
+    }
+    return slide->between;
 }
 
 static void object_slide_offset(int64_t obj, int* dx, int* dy)
@@ -505,24 +521,40 @@ static void object_slide_ping(void)
         float left = (float)since / (float)slide->duration;
         left = object_slide_enabled ? 1.0f - (left - 0.2f) / 0.6f : 0.0f;
         left = SDL_clamp(left, 0.0f, 1.0f);
-        int dx = (int)SDL_lroundf(slide->from_x * left);
-        int dy = (int)SDL_lroundf(slide->from_y * left);
 
         tig_art_id_t shown = slide->shown_aid;
         tig_art_id_t aid = obj_field_int32_get(slide->obj, OBJ_F_CURRENT_AID);
         if (aid != slide->next_aid) {
+            // The next frame of the same walk?
+            slide->tween = tig_art_id_frame_get(aid) != tig_art_id_frame_get(slide->next_aid)
+                && tig_art_id_frame_inc(slide->next_aid) == aid
+                && tig_art_between_exists(aid);
             shown = slide->next_aid;
             slide->next_aid = aid;
             slide->next_at = slide->start + slide->duration / 2;
         }
+        int between = 0;
+        if (slide->tween && object_slide_enabled) {
+            // The pictures in between have the planted foot in its place, if
+            // they are drawn exactly as far along as they were made for.
+            int step = 1 + since * (TIG_ART_BETWEEN_STEPS + 1) / slide->duration;
+            between = step <= TIG_ART_BETWEEN_STEPS ? step : 0;
+            left = between != 0 ? 1.0f - (float)between / (float)(TIG_ART_BETWEEN_STEPS + 1) : 0.0f;
+            shown = aid;
+        }
+
+        int dx = (int)SDL_lroundf(slide->from_x * left);
+        int dy = (int)SDL_lroundf(slide->from_y * left);
+
         if ((int)(now - slide->next_at) >= 0 || !object_slide_enabled) {
             shown = slide->next_aid;
         }
 
-        if (dx != slide->dx || dy != slide->dy || shown != slide->shown_aid) {
+        if (dx != slide->dx || dy != slide->dy || shown != slide->shown_aid || between != slide->between) {
             object_get_rect(slide->obj, 0x7, &rect);
             object_iso_invalidate_rect(&rect);
             slide->shown_aid = shown;
+            slide->between = between;
             slide->dx = dx;
             slide->dy = dy;
             object_get_rect(slide->obj, 0x7, &rect);
@@ -534,8 +566,8 @@ static void object_slide_ping(void)
             location_xy(obj_field_int64_get(slide->obj, OBJ_F_LOCATION), &x, &y);
             x += obj_field_int32_get(slide->obj, OBJ_F_OFFSET_X);
             y += obj_field_int32_get(slide->obj, OBJ_F_OFFSET_Y);
-            SDL_IOprintf(trace, "%u logical %d %d drawn %d %d dur %d pose %d/%d anim %d/%d\n",
-                (unsigned int)now, (int)x, (int)y, (int)x + dx, (int)y + dy, slide->duration,
+            SDL_IOprintf(trace, "%u logical %d %d drawn %d %d dur %d between %d pose %d/%d anim %d/%d\n",
+                (unsigned int)now, (int)x, (int)y, (int)x + dx, (int)y + dy, slide->duration, slide->between,
                 tig_art_id_frame_get(slide->shown_aid), tig_art_id_frame_get(aid),
                 tig_art_id_anim_get(slide->shown_aid), tig_art_id_anim_get(aid));
         }
@@ -819,6 +851,7 @@ void object_draw(GameDrawInfo* draw_info)
                                                 loc_x += obj_field_int32_get(obj_node->obj, OBJ_F_OFFSET_X);
                                                 loc_y += obj_field_int32_get(obj_node->obj, OBJ_F_OFFSET_Y);
                                                 object_slide_offset(obj_node->obj, &slide_x, &slide_y);
+                                                object_blit_between = 0;
                                                 loc_x += slide_x;
                                                 loc_y += slide_y;
                                                 scale = obj_field_int32_get(obj_node->obj, OBJ_F_BLIT_SCALE);
@@ -2349,7 +2382,10 @@ void object_get_rect(int64_t obj, unsigned int flags, TigRect* rect)
         return;
     }
 
-    if (tig_art_frame_data(object_slide_aid(obj), &art_frame_data) != TIG_OK) {
+    tig_art_between_set(object_slide_between(obj));
+    int rc = tig_art_frame_data(object_slide_aid(obj), &art_frame_data);
+    tig_art_between_set(0);
+    if (rc != TIG_OK) {
         rect->x = 0;
         rect->y = 0;
         rect->width = 0;
@@ -5060,6 +5096,8 @@ void object_setup_blit(int64_t obj, TigArtBlitInfo* blit_info)
     }
 
     blit_info->art_id = object_slide_aid(obj);
+    object_blit_between = object_slide_between(obj);
+    object_blit_between_aid = blit_info->art_id;
     if (tig_art_type(blit_info->art_id) == TIG_ART_TYPE_EYE_CANDY
         && tig_art_eye_candy_id_translucency_get(blit_info->art_id)) {
         blit_info->flags |= TIG_ART_BLT_BLEND_ADD;
@@ -5127,6 +5165,7 @@ void object_enqueue_blit(TigArtBlitInfo* blit_info, int order)
     object_pending_blits[object_blit_queue_size].rect_index = object_blit_queue_size;
     object_pending_blits[object_blit_queue_size].lit_anchor_y = object_lit_anchor_y;
     object_pending_blits[object_blit_queue_size].lit_cls = object_lit_cls;
+    object_pending_blits[object_blit_queue_size].between = blit_info->art_id == object_blit_between_aid ? object_blit_between : 0;
     object_pending_blits[object_blit_queue_size].lit_emit = object_lit_emit;
 
     object_pending_rects[object_blit_queue_size].src_rect = *blit_info->src_rect;
@@ -5149,6 +5188,7 @@ void object_flush_pending_blits(void)
     for (index = 0; index < object_blit_queue_size; index++) {
         object_pending_blits[index].blit_info.src_rect = &(object_pending_rects[object_pending_blits[index].rect_index].src_rect);
         object_pending_blits[index].blit_info.dst_rect = &(object_pending_rects[object_pending_blits[index].rect_index].dst_rect);
+        tig_art_between_set(object_pending_blits[index].between);
         // Local experiment (lit25d): the off-screen margin pass only feeds the G-buffer.
         if (!lit25d_margin_pass()) {
             tig_window_blit_art(object_iso_window_handle, &(object_pending_blits[index].blit_info));
@@ -5168,6 +5208,7 @@ void object_flush_pending_blits(void)
         }
     }
 
+    tig_art_between_set(0);
     object_blit_queue_size = 0;
 }
 

@@ -1481,7 +1481,8 @@ static void lit25d_char_normals(const TigArtBlitInfo* blit_info, const TigRect* 
     if (!lit25d_cn_loaded) {
         lit25d_cn_load();
     }
-    if (lit25d_cn_count == 0) {
+    if (lit25d_cn_count == 0 || tig_art_between_exists(blit_info->art_id)) {
+        // None for the poses in between, and the light must not flicker.
         return;
     }
     const LitCharNormals* e = lit25d_cn_find(lit25d_char_key_art(blit_info), (uint32_t)lit25d_char_key_flip(blit_info));
@@ -1605,6 +1606,7 @@ typedef enum LitHdState {
 // solid.
 typedef struct LitHdSprite {
     uint32_t art;
+    uint8_t between; // See tig_art_between_set.
     uint32_t code;
     short width;
     short height;
@@ -1660,6 +1662,62 @@ static void lit25d_hd_job_free(LitHdJob* job)
 
 // Outline at 3x from the original's own: floor pieces grow a little so that
 // neighbours meet, everything else gets its staircase rounded off.
+static bool lit25d_hd_opaque(const LitHdJob* job, int x, int y)
+{
+    return x >= 0 && y >= 0 && x < job->width && y < job->height && job->index[y * job->width + x] != 0;
+}
+
+// Rounding an outline eats what is one pixel thin: a candlestick's bar, a
+// lantern's hook, a chair's rungs. Those pixels (in no 2x2 block of the
+// sprite) are drawn as strokes from one to the next.
+static void lit25d_hd_thin(LitHdJob* job)
+{
+    int w = job->width * 3;
+    int h = job->height * 3;
+
+    for (int y = 0; y < job->height; y++) {
+        for (int x = 0; x < job->width; x++) {
+            bool thin = lit25d_hd_opaque(job, x, y);
+            for (int k = 0; k < 4 && thin; k++) {
+                int ox = (k & 1) != 0 ? 1 : -1;
+                int oy = (k & 2) != 0 ? 1 : -1;
+                thin = !(lit25d_hd_opaque(job, x + ox, y) && lit25d_hd_opaque(job, x, y + oy) && lit25d_hd_opaque(job, x + ox, y + oy));
+            }
+            if (!thin) {
+                continue;
+            }
+            bool alone = true;
+            for (int k = 0; k < 9; k++) {
+                int ox = k % 3 - 1;
+                int oy = k / 3 - 1;
+                if (k == 4) {
+                    if (!alone) {
+                        continue;
+                    }
+                } else if (!lit25d_hd_opaque(job, x + ox, y + oy)
+                    || (ox != 0 && oy != 0 && (lit25d_hd_opaque(job, x + ox, y) || lit25d_hd_opaque(job, x, y + oy)))) {
+                    continue;
+                }
+                alone = false;
+                // The stroke from this pixel's middle to the neighbour's.
+                float len2 = 9.0f * (float)(ox * ox + oy * oy);
+                for (int py = SDL_max(0, y * 3 - 3); py < SDL_min(h, y * 3 + 6); py++) {
+                    for (int px = SDL_max(0, x * 3 - 3); px < SDL_min(w, x * 3 + 6); px++) {
+                        float dx = (float)(px - (x * 3 + 1));
+                        float dy = (float)(py - (y * 3 + 1));
+                        float t = len2 > 0.0f ? SDL_clamp((dx * (float)ox + dy * (float)oy) * 3.0f / len2, 0.0f, 1.0f) : 0.0f;
+                        dx -= t * 3.0f * (float)ox;
+                        dy -= t * 3.0f * (float)oy;
+                        float v = SDL_clamp(1.8f - SDL_sqrtf(dx * dx + dy * dy), 0.0f, 1.0f);
+                        uint8_t* a = &(job->hd[((size_t)py * w + px) * 4 + 3]);
+                        *a = SDL_max(*a, (uint8_t)(v * 255.0f + 0.5f));
+                    }
+                }
+            }
+        }
+    }
+}
+
 static bool lit25d_hd_alpha(LitHdJob* job)
 {
     enum { R = 5 };
@@ -1711,6 +1769,9 @@ static bool lit25d_hd_alpha(LitHdJob* job)
         }
     }
     SDL_free(tmp);
+    if (!job->floor) {
+        lit25d_hd_thin(job);
+    }
     return true;
 }
 
@@ -1803,6 +1864,13 @@ static bool lit25d_hd_run(LitHdJob* job, SDL_IOStream* file)
     job->mask = (uint8_t*)SDL_malloc(n);
     if (job->orig == NULL || job->mask == NULL || !lit25d_hd_alpha(job)) {
         return false;
+    }
+    // The shader needs to know which game pixels the sprite really covers.
+    for (int y = 0; y < job->height; y++) {
+        for (int x = 0; x < job->width; x++) {
+            uint8_t* a = &(job->hd[((size_t)(y * 3 + 1) * w + x * 3 + 1) * 4 + 3]);
+            *a = (uint8_t)((*a & ~1) | (job->index[y * job->width + x] != 0 ? 1 : 0));
+        }
     }
     if (memcmp(job->base, job->palette, sizeof(job->base)) != 0 && !lit25d_hd_recolor(job)) {
         return false;
@@ -1958,6 +2026,10 @@ static void lit25d_hd_request(LitHdSprite* sprite)
     }
     if (lo >= lit25d_hd_num_entries || lit25d_hd_entries[lo].key != key
         || lit25d_hd_entries[lo].width != source.width || lit25d_hd_entries[lo].height != source.height) {
+        if (SDL_getenv("ARCANUM_HD_TRACE") != NULL) {
+            tig_debug_printf("HD sprites: not in the pack: %08x type %d num %d %dx%d\n", sprite->art,
+                tig_art_type((tig_art_id_t)sprite->art), tig_art_num_get((tig_art_id_t)sprite->art), source.width, source.height);
+        }
         lit25d_hd_job_free(job);
         return;
     }
@@ -1984,9 +2056,11 @@ static void lit25d_hd_request(LitHdSprite* sprite)
 
 static LitHdSprite* lit25d_hd_slot_of(tig_art_id_t art_id)
 {
-    unsigned int k = ((uint32_t)art_id * 2654435761u) >> 16;
+    uint8_t between = (uint8_t)tig_art_between_get();
+    unsigned int k = (((uint32_t)art_id ^ ((uint32_t)between << 8)) * 2654435761u) >> 16;
 
-    while (lit25d_hd_sprites[k].art != 0 && lit25d_hd_sprites[k].art != (uint32_t)art_id) {
+    while (lit25d_hd_sprites[k].art != 0
+        && (lit25d_hd_sprites[k].art != (uint32_t)art_id || lit25d_hd_sprites[k].between != between)) {
         k = (k + 1) & (LIT25D_HD_SLOTS - 1);
     }
     LitHdSprite* sprite = &lit25d_hd_sprites[k];
@@ -1996,6 +2070,7 @@ static LitHdSprite* lit25d_hd_slot_of(tig_art_id_t art_id)
         }
         lit25d_hd_num_sprites++;
         sprite->art = (uint32_t)art_id;
+        sprite->between = between;
     }
     return sprite;
 }
@@ -2018,17 +2093,23 @@ static LitHdSprite* lit25d_hd_find(tig_art_id_t art_id, const TigRect* rect)
     if (!sprite->ahead && sprite->state != LIT_HD_MISSING && lit25d_hd_moves(art_id)) {
         // Have the next poses ready in time.
         sprite->ahead = true;
+        int between = tig_art_between_get();
+        bool tweens = tig_art_between_exists(art_id);
         tig_art_id_t next = art_id;
         for (int i = 0; i < 4; i++) {
             next = tig_art_id_frame_inc(next);
-            LitHdSprite* other = next != art_id ? lit25d_hd_slot_of(next) : NULL;
-            if (other == NULL) {
+            if (next == art_id) {
                 break;
             }
-            if (other->state == LIT_HD_NONE) {
-                lit25d_hd_request(other);
+            for (int step = 0; step <= (tweens ? TIG_ART_BETWEEN_STEPS : 0); step++) {
+                tig_art_between_set(step);
+                LitHdSprite* other = lit25d_hd_slot_of(next);
+                if (other != NULL && other->state == LIT_HD_NONE) {
+                    lit25d_hd_request(other);
+                }
             }
         }
+        tig_art_between_set(between);
     }
     if (sprite->state == LIT_HD_LOADING) {
         sprite->rect = *rect;

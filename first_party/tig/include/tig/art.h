@@ -457,6 +457,14 @@ typedef struct TigArtSource {
 } TigArtSource;
 
 int tig_art_source(tig_art_id_t art_id, TigArtSource* source);
+
+// Poses between two frames of a walk, from art\\tween (see tween.py). While
+// `step` is 1..TIG_ART_BETWEEN_STEPS, art ids mean the picture that far on the
+// way from the previous frame to this one; 0 is the frame itself.
+#define TIG_ART_BETWEEN_STEPS 3
+void tig_art_between_set(int step);
+int tig_art_between_get(void);
+bool tig_art_between_exists(tig_art_id_t art_id);
 int sub_503340(tig_art_id_t art_id, uint8_t* dst, int pitch);
 int sub_5033E0(tig_art_id_t art_id, int a2, int a3);
 int tig_art_size(tig_art_id_t art_id, int* width_ptr, int* height_ptr);
