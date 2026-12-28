@@ -384,7 +384,7 @@ static bool lit_targets(int w, int h, int gw, int gh)
 //
 // One row: `down` holds the distances of the row below (255 = unknown) and
 // gets those of this one.
-static void lit_wall_base_row(uint32_t* d, const uint32_t* s, uint8_t* down, int w)
+static void lit_wall_base_row(uint32_t* SDL_RESTRICT d, const uint32_t* SDL_RESTRICT s, uint8_t* SDL_RESTRICT down, int w)
 {
     int x = 0;
 
@@ -437,17 +437,20 @@ static void lit_wall_base_row(uint32_t* d, const uint32_t* s, uint8_t* down, int
     }
 #endif
 
+    // Two plain loops, so that clang vectorizes them on arm64 (as one loop it
+    // does not, and the sweep takes 2.5 times as long).
+    int first = x;
     for (; x < w; x++) {
-        uint32_t p = s[x];
-        uint32_t cls = (p >> 16) & 15u;
+        uint32_t cls = (s[x] >> 16) & 15u;
         down[x] = cls == 0u ? 0 : (cls == 3u && down[x] < 200 ? (uint8_t)(down[x] + 1) : 255);
-        if (cls == 3u) {
-            // Top byte of wall pixels: bit 7 = under a faded roof (kept),
-            // bits 0-6 = how far down the floor is, in steps of 2 px.
-            uint32_t dn = down[x] == 255 ? 0u : ((uint32_t)down[x] + 1u) / 2u;
-            p = (p & 0x80FFFFFFu) | (dn << 24);
-        }
-        d[x] = p;
+    }
+    for (x = first; x < w; x++) {
+        uint32_t p = s[x];
+        // Top byte of wall pixels: bit 7 = under a faded roof (kept),
+        // bits 0-6 = how far down the floor is, in steps of 2 px.
+        uint32_t dn = down[x] == 255 ? 0u : ((uint32_t)down[x] + 1u) / 2u;
+        uint32_t q = (p & 0x80FFFFFFu) | (dn << 24);
+        d[x] = ((p >> 16) & 15u) == 3u ? q : p;
     }
 }
 
