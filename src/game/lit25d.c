@@ -1742,7 +1742,7 @@ static void lit25d_sprite_seen(tig_art_id_t art_id)
     tig_video_buffer_destroy(vb);
 }
 
-// lit25d_hd/sprites.idx + sprites.dat (~/Games/lit25d-ai/hd_pack.py): JPEGs of
+// lit25d_hd/sprites.idx + sprites.dat (made by the upscaler): JPEGs of
 // the game's sprites at 3x, found by a hash of the original frame. The index is
 // "L253", count, then the entries sorted by key.
 typedef struct LitHdEntry {

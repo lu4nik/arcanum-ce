@@ -36,6 +36,10 @@ def run(*cmd):
 
 def c_string(text):
     lines = []
+    text = "\n".join(line.strip() for line in text.split("\n"))
+    # MSVC refuses longer string literals (C1091).
+    if len(text.encode()) > 65000:
+        sys.exit("shader too long for a string literal: %d bytes" % len(text.encode()))
     for line in text.split("\n"):
         esc = line.replace("\\", "\\\\").replace('"', '\\"')
         lines.append('    "%s\\n"' % esc)
