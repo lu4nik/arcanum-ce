@@ -975,6 +975,11 @@ typedef struct LitKeepRect {
     int x, y, width, height;
 } LitKeepRect;
 
+bool tig_lit25d_has_hd(void)
+{
+    return lit_atlas_layers != 0;
+}
+
 void tig_lit25d_hd_apply(uint32_t* frame, int pitch_px, int w, int h, int scale, const void* keep_rects, int num_keep_rects)
 {
     if (!lit_ready || lit_mode == 0 || lit_atlas_layers == 0 || scale != 3

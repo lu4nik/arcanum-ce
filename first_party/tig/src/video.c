@@ -646,6 +646,10 @@ static SDL_Texture* tig_video_scalefx_direct(void)
     int w = surface->w;
     int h = surface->h;
 
+    // The HD floor is drawn on the CPU copy of the upscaled frame.
+    if (tig_lit25d_mode() != 0 && tig_lit25d_has_hd()) {
+        return NULL;
+    }
     if (tig_video_sfx_direct < 0) {
         return NULL;
     }

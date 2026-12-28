@@ -106,6 +106,7 @@ void tig_lit25d_set_hd_atlas(const uint8_t* rgba, int w, int h, int layers);
 
 // Redraws HD floor in an upscaled copy of the last lit frame (in place).
 // `scale` is the upscale factor; rects in game pixels are left alone (UI).
+bool tig_lit25d_has_hd(void);
 void tig_lit25d_hd_apply(uint32_t* frame, int pitch_px, int w, int h, int scale, const void* keep_rects, int num_keep_rects);
 
 // Releases the GPU device and its resources.
