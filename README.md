@@ -17,18 +17,33 @@ non-commercial use under the same [Sustainable Use License](LICENSE.md).
 
 ## Screenshots
 
-The optional 2.5D lighting and weather, off and on (Shift+F9 in game):
+The original picture, and the same place with the HD textures and the optional 2.5D lighting and weather:
 
-| off | on |
+| original | HD textures and lighting |
 |---|---|
 | ![Room by candlelight, lighting off](docs/screenshots/candles-off.jpg) | ![The same room, lighting on](docs/screenshots/candles-on.jpg) |
 | ![Bridge at night, lighting off](docs/screenshots/rain-off.jpg) | ![The same bridge in the rain, lighting and weather on](docs/screenshots/rain-on.jpg) |
 
+Up close, without the [HD textures](https://github.com/lu4nik/arcanum-hd) (smoothed with ScaleFX) and with them:
+
+![The same street without the HD textures and with them](docs/screenshots/hd-textures.jpg)
+
+Running before and now, with smooth animation (at half speed; both have the HD textures):
+
+![Running with stepwise and with smooth animation](docs/screenshots/smooth-animation.webp)
+
 ## What is in this fork
 
+- **HD textures** (a separate free download, about 4 GB:
+  [lu4nik/arcanum-hd](https://github.com/lu4nik/arcanum-hd)): the ground, walls, roofs, objects and
+  characters at three times the original resolution, enlarged by AI from the game's own art. They are
+  drawn with the 2.5D lighting on. Options › Video › HD Graphics or **F9**.
+- **Smooth animation:** characters and projectiles glide between animation steps instead of jerking
+  from one to the next, and the map scrolls evenly in every frame. The HD textures add in-between poses for the
+  characters. Only the picture changes: the rules and the pace of the game are the same.
 - **2.5D lighting and weather** (experimental, off by default): lamps, candles and fires light the
-  scene and cast shadows; moving water with reflections; rain, snow and fog that follow the region;
-  wind in the trees. Options › Video › 2.5D Lighting or **Shift+F9**; **Shift+F11** cycles the weather.
+  scene and cast shadows; moving water with reflections and foam; rain, snow and fog that follow the
+  region; wind in the trees, smoking chimneys. With the HD textures, walls have relief in the light of lamps. Options › Video › 2.5D Lighting or **Shift+F9**; **Shift+F11** cycles the weather.
 - **Saves on several computers:** `SaveSync` keeps them in step through a folder of Google Drive,
   iCloud, Syncthing or the like; the game itself does not go online. The rules are in the README of
   the release archive. Off by default.
@@ -55,8 +70,8 @@ The optional 2.5D lighting and weather, off and on (Shift+F9 in game):
 - **The map cache rebuilds itself** when a patch such as UAP is installed or updated.
 - **Movies play on macOS.** Bink videos (logos, intro, story cutscenes, endings) are decoded with a
   minimal static FFmpeg (only the Bink demuxer and decoders), with sound.
-- **Sharp, filtered scaling.** The low-res frame is scaled to the screen without blur; optional
-  edge smoothing with ScaleFX on the GPU. See `Smooth` below.
+- **Sharp, filtered scaling.** The low-res frame is scaled to the screen without blur; what has no HD
+  texture can be smoothed with ScaleFX on the GPU. See `Smooth` below.
 - **Comfortable fullscreen.** Exclusive fullscreen: the menu bar no longer slides in at the top edge
   and steals the mouse while edge-scrolling; the cursor stays inside the game.
 - **Two-finger trackpad panning** of the map (the wheel still scrolls lists over interface windows).
