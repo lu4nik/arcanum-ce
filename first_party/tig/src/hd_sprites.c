@@ -1,4 +1,5 @@
 #include "tig/hd_sprites.h"
+#include "tig/parallel.h"
 
 #include <string.h>
 
@@ -420,6 +421,20 @@ bool tig_hd_toggle(void)
     return hd_enabled;
 }
 
+typedef struct HdIdJob {
+    uint8_t* dst;
+    const uint8_t* src;
+    size_t size;
+} HdIdJob;
+
+static void hd_copy_ids_part(int part, void* data)
+{
+    HdIdJob* job = (HdIdJob*)data;
+    size_t from = job->size / TIG_PARALLEL_PARTS * (size_t)part;
+    size_t to = part + 1 < TIG_PARALLEL_PARTS ? job->size / TIG_PARALLEL_PARTS * (size_t)(part + 1) : job->size;
+    memcpy(job->dst + from, job->src + from, to - from);
+}
+
 SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* up, SDL_GPUTexture* lit, int w, int h)
 {
     TigRect rects[64];
@@ -446,7 +461,8 @@ SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, 
     if (map == NULL) {
         return up;
     }
-    memcpy(map, hd_ids, (size_t)w * (size_t)h * 12);
+    HdIdJob job = { (uint8_t*)map, (const uint8_t*)hd_ids, (size_t)w * (size_t)h * 12 };
+    tig_parallel(TIG_PARALLEL_PARTS, hd_copy_ids_part, &job);
     SDL_UnmapGPUTransferBuffer(device, hd_id_up);
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);

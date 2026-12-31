@@ -2,6 +2,7 @@
 
 #include <tig/hd_sprites.h>
 #include <tig/lit25d.h>
+#include <tig/parallel.h>
 
 #include "game/gamelib.h"
 #include "game/highres_config.h"
@@ -272,6 +273,21 @@ static void lit25d_shift(TigVideoBuffer* buffer, const TigRect* area, int dx, in
     tig_video_buffer_unlock(buffer);
 }
 
+typedef struct LitShiftJob {
+    TigVideoBuffer* buffers[3];
+    TigRect areas[3];
+    int dx;
+    int dy;
+} LitShiftJob;
+
+static void lit25d_shift_part(int part, void* data)
+{
+    LitShiftJob* job = (LitShiftJob*)data;
+    if (job->buffers[part] != NULL) {
+        lit25d_shift(job->buffers[part], &job->areas[part], job->dx, job->dy);
+    }
+}
+
 // Mirrors tig_window_scroll for the G-buffer.
 void lit25d_scroll(int dx, int dy)
 {
@@ -282,14 +298,9 @@ void lit25d_scroll(int dx, int dy)
         return;
     }
 
-    lit25d_shift(lit25d_gbuf, &all, dx, dy);
-    // The margin of these two stays empty: they are read on the screen only.
-    if (lit25d_hdid != NULL) {
-        lit25d_shift(lit25d_hdid, &window, dx, dy);
-    }
-    if (lit25d_hdground != NULL) {
-        lit25d_shift(lit25d_hdground, &window, dx, dy);
-    }
+    // The margin of the last two stays empty: they are read on the screen only.
+    LitShiftJob job = { { lit25d_gbuf, lit25d_hdid, lit25d_hdground }, { all, window, window }, dx, dy };
+    tig_parallel(3, lit25d_shift_part, &job);
 
     // Stored anchors are relative to this origin, so moved pixels stay right.
     lit25d_origin_y += dy;

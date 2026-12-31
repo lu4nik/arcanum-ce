@@ -12,6 +12,7 @@
 
 #include "tig/lit25d.h"
 #include "tig/hd_sprites.h"
+#include "tig/parallel.h"
 #include "tig/mouse.h"
 #include "tig/video.h"
 #include "tig/window.h"
@@ -493,6 +494,34 @@ static void lit_wall_base_row(uint32_t* SDL_RESTRICT d, const uint32_t* SDL_REST
     }
 }
 
+typedef struct LitCopyJob {
+    uint32_t* dst;
+    const uint32_t* src;
+    int pitch_px;
+    int w;
+    int h;
+    uint8_t* down;
+} LitCopyJob;
+
+// Every row needs the one below it, so the parts are columns.
+static void lit_wall_base_part(int part, void* data)
+{
+    LitCopyJob* job = (LitCopyJob*)data;
+    int x0 = (job->w * part / TIG_PARALLEL_PARTS) & ~15;
+    int x1 = part + 1 < TIG_PARALLEL_PARTS ? (job->w * (part + 1) / TIG_PARALLEL_PARTS) & ~15 : job->w;
+    for (int y = job->h - 1; y >= 0; y--) {
+        lit_wall_base_row(job->dst + (size_t)y * (size_t)job->w + x0, job->src + (size_t)y * (size_t)job->pitch_px + x0, job->down + x0, x1 - x0);
+    }
+}
+
+static void lit_copy_part(int part, void* data)
+{
+    LitCopyJob* job = (LitCopyJob*)data;
+    for (int y = job->h * part / TIG_PARALLEL_PARTS; y < job->h * (part + 1) / TIG_PARALLEL_PARTS; y++) {
+        memcpy(job->dst + (size_t)y * (size_t)job->w, job->src + (size_t)y * (size_t)job->pitch_px, (size_t)job->w * 4);
+    }
+}
+
 static void lit_wall_base(uint32_t* dst, const uint32_t* src, int pitch_px, int w, int h)
 {
     static uint8_t* down;
@@ -509,9 +538,8 @@ static void lit_wall_base(uint32_t* dst, const uint32_t* src, int pitch_px, int 
 
     // Nothing is known below the bottom row.
     memset(down, 255, (size_t)w);
-    for (int y = h - 1; y >= 0; y--) {
-        lit_wall_base_row(dst + (size_t)y * (size_t)w, src + (size_t)y * (size_t)pitch_px, down, w);
-    }
+    LitCopyJob job = { dst, src, pitch_px, w, h, down };
+    tig_parallel(TIG_PARALLEL_PARTS, lit_wall_base_part, &job);
 }
 
 static void lit_upload(SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* tb, SDL_GPUTexture* tex,
@@ -524,9 +552,8 @@ static void lit_upload(SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* tb, SDL_GPU
     if (wall_base) {
         lit_wall_base((uint32_t*)up, src, pitch_px, w, h);
     } else {
-        for (int y = 0; y < h; y++) {
-            memcpy(up + (size_t)y * (size_t)w * 4, src + (size_t)y * (size_t)pitch_px, (size_t)w * 4);
-        }
+        LitCopyJob job = { (uint32_t*)up, src, pitch_px, w, h, NULL };
+        tig_parallel(TIG_PARALLEL_PARTS, lit_copy_part, &job);
     }
     SDL_UnmapGPUTransferBuffer(lit_device, tb);
 
@@ -1005,6 +1032,50 @@ static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id,
     }
 }
 
+typedef struct LitSnapJob {
+    uint32_t* out;
+    int w;
+    int h;
+} LitSnapJob;
+
+static void lit_snapshot_part(int part, void* data)
+{
+    LitSnapJob* job = (LitSnapJob*)data;
+    int w = job->w;
+    int h = job->h;
+
+    for (int y = h * part / TIG_PARALLEL_PARTS; y < h * (part + 1) / TIG_PARALLEL_PARTS; y++) {
+        uint32_t* d = job->out + (size_t)y * (size_t)w * 2;
+        uint32_t* ground = job->out + (size_t)w * (size_t)h * 2 + (size_t)y * (size_t)w;
+        int gy = y - lit_frame.y;
+        if (gy < 0 || gy >= lit_frame.height) {
+            SDL_memset(d, 0, (size_t)w * 8);
+            SDL_memset(ground, 0, (size_t)w * 4);
+            continue;
+        }
+        const uint32_t* g = lit_frame.gbuf + (size_t)gy * (size_t)lit_frame.gbuf_pitch;
+        const uint32_t* id = lit_frame.hdid + (size_t)gy * (size_t)lit_frame.gbuf_pitch;
+        const uint32_t* below = lit_frame.hdground != NULL ? lit_frame.hdground + (size_t)gy * (size_t)lit_frame.gbuf_pitch : NULL;
+        // The part of the row the G-buffer covers.
+        int x0 = SDL_clamp(lit_frame.x, 0, w);
+        int x1 = SDL_clamp(lit_frame.x + lit_frame.width, x0, w);
+        SDL_memset(d, 0, (size_t)x0 * 8);
+        SDL_memset(ground, 0, (size_t)x0 * 4);
+        SDL_memset(d + (size_t)x1 * 2, 0, (size_t)(w - x1) * 8);
+        SDL_memset(ground + x1, 0, (size_t)(w - x1) * 4);
+        if (x0 == x1) {
+            continue;
+        }
+        int gx = x0 - lit_frame.x;
+        if (below != NULL) {
+            memcpy(ground + x0, below + gx, (size_t)(x1 - x0) * 4);
+        } else {
+            SDL_memset(ground + x0, 0, (size_t)(x1 - x0) * 4);
+        }
+        lit_snapshot_row(d + (size_t)x0 * 2, g + gx, id + gx, x1 - x0, lit_frame.origin_y);
+    }
+}
+
 static void lit_snapshot(int slot, int w, int h)
 {
     size_t need = (size_t)w * (size_t)h * 12;
@@ -1108,36 +1179,8 @@ static void lit_snapshot(int slot, int w, int h)
     if (lit_snap[slot] == NULL) {
         return;
     }
-    for (int y = 0; y < h; y++) {
-        uint32_t* d = lit_snap[slot] + (size_t)y * (size_t)w * 2;
-        uint32_t* ground = lit_snap[slot] + (size_t)w * (size_t)h * 2 + (size_t)y * (size_t)w;
-        int gy = y - lit_frame.y;
-        if (gy < 0 || gy >= lit_frame.height) {
-            SDL_memset(d, 0, (size_t)w * 8);
-            SDL_memset(ground, 0, (size_t)w * 4);
-            continue;
-        }
-        const uint32_t* g = lit_frame.gbuf + (size_t)gy * (size_t)lit_frame.gbuf_pitch;
-        const uint32_t* id = lit_frame.hdid + (size_t)gy * (size_t)lit_frame.gbuf_pitch;
-        const uint32_t* below = lit_frame.hdground != NULL ? lit_frame.hdground + (size_t)gy * (size_t)lit_frame.gbuf_pitch : NULL;
-        // The part of the row the G-buffer covers.
-        int x0 = SDL_clamp(lit_frame.x, 0, w);
-        int x1 = SDL_clamp(lit_frame.x + lit_frame.width, x0, w);
-        SDL_memset(d, 0, (size_t)x0 * 8);
-        SDL_memset(ground, 0, (size_t)x0 * 4);
-        SDL_memset(d + (size_t)x1 * 2, 0, (size_t)(w - x1) * 8);
-        SDL_memset(ground + x1, 0, (size_t)(w - x1) * 4);
-        if (x0 == x1) {
-            continue;
-        }
-        int gx = x0 - lit_frame.x;
-        if (below != NULL) {
-            memcpy(ground + x0, below + gx, (size_t)(x1 - x0) * 4);
-        } else {
-            SDL_memset(ground + x0, 0, (size_t)(x1 - x0) * 4);
-        }
-        lit_snapshot_row(d + (size_t)x0 * 2, g + gx, id + gx, x1 - x0, lit_frame.origin_y);
-    }
+    LitSnapJob job = { lit_snap[slot], w, h };
+    tig_parallel(TIG_PARALLEL_PARTS, lit_snapshot_part, &job);
     lit_snap_ready[slot] = true;
 }
 
