@@ -21,11 +21,19 @@ typedef struct HdUpload {
     struct HdUpload* next;
 } HdUpload;
 
-// Shelf packer, one page at a time.
-static int hd_page;
-static int hd_shelf_x;
-static int hd_shelf_y;
-static int hd_shelf_h;
+// Shelf packer, one open page for what stands still and one for characters.
+typedef struct HdShelf {
+    int page; // -1 = none yet
+    int x;
+    int y;
+    int h;
+} HdShelf;
+
+static HdShelf hd_shelf[2] = { { -1, 0, 0, 0 }, { -1, 0, 0, 0 } };
+static int hd_num_pages; // begun so far
+static signed char hd_page_moves[HD_PAGES];
+static unsigned int hd_page_begun[HD_PAGES];
+static unsigned int hd_begun;
 static int hd_count;
 static HdUpload* hd_uploads;
 static HdUpload** hd_uploads_tail = &hd_uploads;
@@ -55,9 +63,6 @@ static int hd_h;
 static bool hd_failed;
 static bool hd_enabled = true;
 
-// All pages have been used once; the caller picks the next one.
-static bool hd_wrapped;
-
 static void hd_drop_uploads(void)
 {
     while (hd_uploads != NULL) {
@@ -70,23 +75,35 @@ static void hd_drop_uploads(void)
     hd_uploads_tail = &hd_uploads;
 }
 
-void tig_hd_start_page(int page)
+void tig_hd_start_page(int page, bool moves)
 {
-    hd_page = page;
-    hd_shelf_x = hd_shelf_y = hd_shelf_h = 0;
-    hd_wrapped = true;
+    HdShelf* shelf = &hd_shelf[moves ? 1 : 0];
+    shelf->page = page;
+    shelf->x = shelf->y = shelf->h = 0;
+    hd_page_moves[page] = moves ? 1 : 0;
+    hd_page_begun[page] = ++hd_begun;
 }
 
-int tig_hd_page(void)
+int tig_hd_page_kind(int page)
 {
-    return hd_page;
+    return page < hd_num_pages ? hd_page_moves[page] : -1;
+}
+
+bool tig_hd_page_open(int page)
+{
+    return hd_shelf[0].page == page || hd_shelf[1].page == page;
+}
+
+unsigned int tig_hd_page_age(int page)
+{
+    return hd_page_begun[page];
 }
 
 void tig_hd_reset(void)
 {
-    hd_wrapped = false;
     hd_drop_uploads();
-    hd_page = hd_shelf_x = hd_shelf_y = hd_shelf_h = hd_count = 0;
+    hd_num_pages = hd_count = 0;
+    hd_shelf[0].page = hd_shelf[1].page = -1;
 }
 
 bool tig_hd_has_sprites(void)
@@ -99,27 +116,27 @@ bool tig_hd_wanted(void)
     return hd_enabled && hd_count > 0;
 }
 
-uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd)
+uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd, bool moves)
 {
     // One empty texel all around: outlines are read one game pixel past the
     // sprite's own box.
     int gw = w + 2;
     int gh = h + 2;
+    HdShelf* shelf = &hd_shelf[moves ? 1 : 0];
 
     if (w <= 0 || h <= 0 || w > TIG_HD_MAX_SIDE || h > TIG_HD_MAX_SIDE || hd_failed) {
         return 0;
     }
-    if (hd_shelf_x + gw > HD_PAGE) {
-        hd_shelf_x = 0;
-        hd_shelf_y += hd_shelf_h;
-        hd_shelf_h = 0;
+    if (shelf->x + gw > HD_PAGE) {
+        shelf->x = 0;
+        shelf->y += shelf->h;
+        shelf->h = 0;
     }
-    if (hd_shelf_y + gh > HD_PAGE) {
-        if (hd_wrapped || hd_page + 1 >= HD_PAGES) {
+    if (shelf->page < 0 || shelf->y + gh > HD_PAGE) {
+        if (hd_num_pages >= HD_PAGES) {
             return 0;
         }
-        hd_page++;
-        hd_shelf_x = hd_shelf_y = hd_shelf_h = 0;
+        tig_hd_start_page(hd_num_pages++, moves);
     }
 
     HdUpload* up = (HdUpload*)SDL_calloc(1, sizeof(*up));
@@ -140,17 +157,17 @@ uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd)
     for (int y = 0; y < h * 3; y++) {
         memcpy(up->hd + ((size_t)(y + 3) * gw * 3 + 3) * 4, hd + (size_t)y * w * 3 * 4, (size_t)w * 3 * 4);
     }
-    up->page = hd_page;
-    up->x = hd_shelf_x;
-    up->y = hd_shelf_y;
+    up->page = shelf->page;
+    up->x = shelf->x;
+    up->y = shelf->y;
     up->w = gw;
     up->h = gh;
     *hd_uploads_tail = up;
     hd_uploads_tail = &up->next;
 
-    hd_shelf_x += gw;
-    if (gh > hd_shelf_h) {
-        hd_shelf_h = gh;
+    shelf->x += gw;
+    if (gh > shelf->h) {
+        shelf->h = gh;
     }
     hd_count++;
     return (uint32_t)(up->x + 1) | ((uint32_t)(up->y + 1) << 10) | ((uint32_t)up->page << 20);

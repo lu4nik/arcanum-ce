@@ -2341,8 +2341,9 @@ static LitHdSprite* lit25d_hd_find(tig_art_id_t art_id, const TigRect* rect)
     return sprite->state == LIT_HD_READY ? sprite : NULL;
 }
 
-// Gives up the atlas page with the least of it on the screen.
-static void lit25d_hd_free_page(void)
+// Gives up the atlas page with the least of it on the screen, to be filled with
+// characters (`moves`) or with what stands still.
+static void lit25d_hd_free_page(bool moves)
 {
     TigVideoBufferData data;
     int used[TIG_HD_PAGES] = { 0 };
@@ -2360,10 +2361,19 @@ static void lit25d_hd_free_page(void)
             }
         }
     }
-    for (int i = 1; i < TIG_HD_PAGES; i++) {
+    // Characters take from their own pages once they have half of them.
+    int num_moving = 0;
+    for (int page = 0; page < TIG_HD_PAGES; page++) {
+        num_moving += tig_hd_page_kind(page) == 1;
+    }
+    bool own_only = moves && num_moving >= TIG_HD_PAGES / 2;
+    for (int page = 0; page < TIG_HD_PAGES; page++) {
+        if (tig_hd_page_open(page) || (own_only && tig_hd_page_kind(page) != 1)) {
+            continue;
+        }
         // Oldest first among equals.
-        int page = (tig_hd_page() + i) % TIG_HD_PAGES;
-        if (best < 0 || used[page] < used[best]) {
+        if (best < 0 || used[page] < used[best]
+            || (used[page] == used[best] && tig_hd_page_age(page) < tig_hd_page_age(best))) {
             best = page;
         }
     }
@@ -2400,8 +2410,8 @@ static void lit25d_hd_free_page(void)
             sprite->ahead = false;
         }
     }
-    tig_hd_start_page(best);
-    tig_debug_printf("HD sprites: atlas page %d reused, %d of its pixels were in view\n", best, used[best]);
+    tig_debug_printf("HD sprites: atlas page %d (%s) reused, %d of its pixels were in view\n", best, tig_hd_page_kind(best) == 1 ? "characters" : "still", used[best]);
+    tig_hd_start_page(best, moves);
     if (used[best] != 0) {
         lit25d_hd_redraw = true;
     }
@@ -2449,10 +2459,11 @@ static void lit25d_hd_check_full(void)
             LitHdSprite* sprite = &lit25d_hd_sprites[job->slot];
             sprite->state = LIT_HD_MISSING;
             if (job->ok) {
-                uint32_t code = tig_hd_add(job->width, job->height, job->orig, job->hd);
+                bool moves = lit25d_hd_moves((tig_art_id_t)sprite->art);
+                uint32_t code = tig_hd_add(job->width, job->height, job->orig, job->hd, moves);
                 if (code == 0) {
-                    lit25d_hd_free_page();
-                    code = tig_hd_add(job->width, job->height, job->orig, job->hd);
+                    lit25d_hd_free_page(moves);
+                    code = tig_hd_add(job->width, job->height, job->orig, job->hd, moves);
                 }
                 if (code != 0) {
                     sprite->code = code;
