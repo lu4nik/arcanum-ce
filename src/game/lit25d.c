@@ -31,6 +31,13 @@
 #define STBI_FREE(p) SDL_free(p)
 #include "../../first_party/tig/src/stb_image.h"
 
+// SDL_SSE2_INTRINSICS only says that the header is there: a 32-bit GCC build
+// has it too, but refuses the intrinsics unless SSE2 is on for the whole file.
+#if defined(_M_X64) || defined(__SSE2__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#define LIT25D_SSE2 1
+#include <emmintrin.h>
+#endif
+
 static tig_window_handle_t lit25d_window = TIG_WINDOW_HANDLE_INVALID;
 static TigVideoBuffer* lit25d_gbuf;
 // Scratch for faded roofs (see lit25d_blit_faded_roof).
@@ -259,7 +266,7 @@ static void lit25d_shift(TigVideoBuffer* buffer, const TigRect* area, int dx, in
             const uint32_t* src = (const uint32_t*)(base + (ptrdiff_t)(y + SDL_max(-dy, 0)) * data.pitch) + SDL_max(-dx, 0);
             uint32_t* dst = (uint32_t*)(base + (ptrdiff_t)(y + SDL_max(dy, 0)) * data.pitch) + SDL_max(dx, 0);
             int x = 0;
-#ifdef SDL_SSE2_INTRINSICS
+#ifdef LIT25D_SSE2
             // memmove is several times slower when it copies a few bytes back.
             if (dy == 0 && dx < 0) {
                 for (; x + 4 <= w; x += 4) {
