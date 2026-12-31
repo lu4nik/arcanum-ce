@@ -350,14 +350,24 @@ static void hd_copy_to_texture(SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* tb,
 }
 
 // Sends the newly stored sprites to the atlas.
-static void hd_flush_uploads(SDL_GPUCopyPass* copy)
+// At most this much in one transfer buffer (one sprite may be larger): a 32-bit
+// program may not have a bigger piece of its address space left.
+#define HD_UPLOAD_BATCH (4u * 1024 * 1024)
+
+// Sends the first of the waiting sprites. False if there was no memory for it:
+// they stay in the list for the next frame. The game takes them for loaded, so
+// dropping them would leave their places in the atlas empty for good.
+static bool hd_flush_batch(SDL_GPUCopyPass* copy)
 {
     size_t size = 0;
-    for (HdUpload* u = hd_uploads; u != NULL; u = u->next) {
-        size += (size_t)u->w * (size_t)u->h * 40;
-    }
-    if (size == 0) {
-        return;
+    HdUpload* end = hd_uploads;
+    while (end != NULL) {
+        size_t n = (size_t)end->w * (size_t)end->h * 40;
+        if (size != 0 && size + n > HD_UPLOAD_BATCH) {
+            break;
+        }
+        size += n;
+        end = end->next;
     }
 
     SDL_GPUTransferBufferCreateInfo info;
@@ -366,27 +376,55 @@ static void hd_flush_uploads(SDL_GPUCopyPass* copy)
     info.size = (Uint32)size;
     SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(hd_device, &info);
     uint8_t* map = tb != NULL ? (uint8_t*)SDL_MapGPUTransferBuffer(hd_device, tb, false) : NULL;
-    if (map != NULL) {
-        size_t at = 0;
-        for (HdUpload* u = hd_uploads; u != NULL; u = u->next) {
-            size_t n = (size_t)u->w * (size_t)u->h * 4;
-            memcpy(map + at, u->orig, n);
-            memcpy(map + at + n, u->hd, n * 9);
-            at += n * 10;
+    if (map == NULL) {
+        if (tb != NULL) {
+            SDL_ReleaseGPUTransferBuffer(hd_device, tb);
         }
-        SDL_UnmapGPUTransferBuffer(hd_device, tb);
-        at = 0;
-        for (HdUpload* u = hd_uploads; u != NULL; u = u->next) {
-            size_t n = (size_t)u->w * (size_t)u->h * 4;
-            hd_copy_to_texture(copy, tb, (Uint32)at, hd_orig_tex, u->page, u->x, u->y, u->w, u->h);
-            hd_copy_to_texture(copy, tb, (Uint32)(at + n), hd_hd_tex, u->page, u->x * 3, u->y * 3, u->w * 3, u->h * 3);
-            at += n * 10;
+        return false;
+    }
+
+    size_t at = 0;
+    for (HdUpload* u = hd_uploads; u != end; u = u->next) {
+        size_t n = (size_t)u->w * (size_t)u->h * 4;
+        memcpy(map + at, u->orig, n);
+        memcpy(map + at + n, u->hd, n * 9);
+        at += n * 10;
+    }
+    SDL_UnmapGPUTransferBuffer(hd_device, tb);
+
+    at = 0;
+    while (hd_uploads != end) {
+        HdUpload* u = hd_uploads;
+        size_t n = (size_t)u->w * (size_t)u->h * 4;
+        hd_copy_to_texture(copy, tb, (Uint32)at, hd_orig_tex, u->page, u->x, u->y, u->w, u->h);
+        hd_copy_to_texture(copy, tb, (Uint32)(at + n), hd_hd_tex, u->page, u->x * 3, u->y * 3, u->w * 3, u->h * 3);
+        at += n * 10;
+        hd_uploads = u->next;
+        SDL_free(u->orig);
+        SDL_free(u->hd);
+        SDL_free(u);
+    }
+    if (hd_uploads == NULL) {
+        hd_uploads_tail = &hd_uploads;
+    }
+    SDL_ReleaseGPUTransferBuffer(hd_device, tb);
+    return true;
+}
+
+static void hd_flush_uploads(SDL_GPUCopyPass* copy)
+{
+    static bool failed;
+
+    while (hd_uploads != NULL) {
+        if (!hd_flush_batch(copy)) {
+            if (!failed) {
+                failed = true;
+                SDL_Log("HD sprites: no memory for an upload, trying again: %s", SDL_GetError());
+            }
+            return;
         }
+        failed = false;
     }
-    if (tb != NULL) {
-        SDL_ReleaseGPUTransferBuffer(hd_device, tb);
-    }
-    hd_drop_uploads();
 }
 
 static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline, SDL_GPUTexture* target_tex, SDL_GPUTexture** textures, int num)
