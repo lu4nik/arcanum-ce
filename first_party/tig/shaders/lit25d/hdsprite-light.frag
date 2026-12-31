@@ -4,7 +4,8 @@
 // own sprite colour, averaged over a few pixels of the same sprite so the old
 // pixel grain does not come back. w = 0 where the frame does not look like
 // that sprite at all (something unmarked is drawn over it). On water w also
-// carries how much of it there is around.
+// carries how much of it there is around. A negative red marks a pixel with
+// nothing but its own sprite around it: the last pass looks no further there.
 layout(set = 2, binding = 0) uniform sampler2D u_lit;        // lit frame
 layout(set = 2, binding = 1) uniform usampler2D u_id;        // x = sprite texel, y = depth order
 layout(set = 2, binding = 2) uniform sampler2DArray u_orig;  // the sprites' original pixels
@@ -96,6 +97,14 @@ void main() {
     // Glints on the waves are finer than the averaged light.
     float part = c.y == 1u ? water_part(p) : 0.0;
     miss *= mix(1.0, 0.45, part);
+    bool alone = true;
+    for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++) {
+            uint d = id_at(p + ivec2(i, j)).x;
+            if (d != 0u && shift_id(d, -ivec2(i, j)) != c.x) alone = false;
+        }
+    // The ratio itself is never 0 (see the 0.004 above).
+    if (alone) ratio.r = -ratio.r;
     // + 2 for every fifteenth of water around: how far the last pass moves it.
     frag = vec4(ratio, 1.0 - smoothstep(0.16, 0.32, miss / m) + 2.0 * floor(part * 15.0 + 0.5));
 }

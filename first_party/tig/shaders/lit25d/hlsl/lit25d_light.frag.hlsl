@@ -257,9 +257,9 @@ float3 wind_foliage(int2 p, int2 q, uint code, float3 src)
     float2 pw = float2(q) + _217_u_weather.yz;
     float2 param_1 = float2(pw.x, pw.y * 2.0f);
     float param_2 = tall;
-    float dx = clamp(wind_sway(param_1, param_2), -3.0f, 3.0f);
-    int ix = int(floor(dx));
-    float f = dx - float(ix);
+    float _dx = clamp(wind_sway(param_1, param_2), -3.0f, 3.0f);
+    int ix = int(floor(_dx));
+    float f = _dx - float(ix);
     int2 a = p + int2(ix, 0);
     int2 b = a + int2(1, 0);
     int2 param_3 = a - _217_u_rect.xy;

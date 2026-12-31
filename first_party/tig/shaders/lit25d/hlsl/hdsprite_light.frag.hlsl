@@ -283,6 +283,35 @@ void frag_main()
     }
     float part = _627;
     miss *= lerp(1.0f, 0.449999988079071044921875f, part);
+    bool alone = true;
+    for (int j_2 = -1; j_2 <= 1; j_2++)
+    {
+        for (int i_2 = -1; i_2 <= 1; i_2++)
+        {
+            int2 param_12 = p + int2(i_2, j_2);
+            uint d_2 = id_at(param_12).x;
+            bool _668 = d_2 != 0u;
+            bool _682;
+            if (_668)
+            {
+                uint param_13 = d_2;
+                int2 param_14 = -int2(i_2, j_2);
+                _682 = shift_id(param_13, param_14) != c.x;
+            }
+            else
+            {
+                _682 = _668;
+            }
+            if (_682)
+            {
+                alone = false;
+            }
+        }
+    }
+    if (alone)
+    {
+        ratio.x = -ratio.x;
+    }
     frag = float4(ratio, (1.0f - smoothstep(0.1599999964237213134765625f, 0.319999992847442626953125f, miss / m)) + (2.0f * floor((part * 15.0f) + 0.5f)));
 }
 
