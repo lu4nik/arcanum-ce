@@ -70,6 +70,10 @@ int tig_mouse_show(void);
 // Renders mouse cursor to screen.
 void tig_mouse_display(void);
 
+// Local tweak: where the cursor is drawn in the frame right now. Returns false
+// if it is not in it.
+bool tig_mouse_drawn_rect(TigRect* rect);
+
 // Refreshes internally managed cursor surface.
 //
 // This function does nothing in hardware cursor mode.

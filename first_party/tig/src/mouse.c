@@ -358,11 +358,26 @@ int tig_mouse_show(void)
     return TIG_OK;
 }
 
+// Where `tig_mouse_display` has put the cursor. The state's own frame may
+// already be ahead of the picture.
+static TigRect tig_mouse_drawn;
+
+bool tig_mouse_drawn_rect(TigRect* rect)
+{
+    if ((tig_mouse_state.flags & TIG_MOUSE_STATE_HIDDEN) != 0 || tig_mouse_drawn.width <= 0) {
+        return false;
+    }
+    *rect = tig_mouse_drawn;
+    return true;
+}
+
 // 0x4FFAB0
 void tig_mouse_display(void)
 {
     TigRect src_rect;
     TigRect dst_rect;
+
+    tig_mouse_drawn.width = 0;
 
     // CE: Do not display mouse cursor when its not within the window frame.
     if (!tig_mouse_active) {
@@ -397,6 +412,7 @@ void tig_mouse_display(void)
     tig_video_blit(tig_mouse_cursor_video_buffer,
         &src_rect,
         &dst_rect);
+    tig_mouse_drawn = dst_rect;
 }
 
 // 0x4FFB40

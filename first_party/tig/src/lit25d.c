@@ -12,7 +12,9 @@
 
 #include "tig/lit25d.h"
 #include "tig/hd_sprites.h"
+#include "tig/mouse.h"
 #include "tig/video.h"
+#include "tig/window.h"
 
 #include <SDL3/SDL.h>
 #include <stdlib.h>
@@ -610,6 +612,38 @@ static bool lit_wall_hides(int x, int y, float ground_y)
     return (float)anchor > ground_y + 24.0f;
 }
 
+// What is drawn over the world and is no part of it: the cursor and the
+// windows. A bright blade or a white letter is not a flame.
+static TigRect lit_covers[65];
+static int lit_num_covers;
+
+static void lit_find_covers(int w, int h)
+{
+    lit_num_covers = tig_window_overlay_rects(w, h, lit_covers, 64);
+    if (tig_mouse_drawn_rect(&lit_covers[lit_num_covers])) {
+        lit_num_covers++;
+    }
+}
+
+static bool lit_covered(int x, int y)
+{
+    for (int i = 0; i < lit_num_covers; i++) {
+        const TigRect* r = &lit_covers[i];
+        if (x >= r->x && y >= r->y && x < r->x + r->width && y < r->y + r->height) {
+            return true;
+        }
+    }
+
+    // Texts and marks over the world have a class of their own.
+    int gx = x - lit_frame.x;
+    int gy = y - lit_frame.y;
+    if (gx < 0 || gy < 0 || gx >= lit_frame.width || gy >= lit_frame.height) {
+        return false;
+    }
+    uint32_t code = lit_frame.gbuf[(size_t)gy * (size_t)lit_frame.gbuf_pitch + (size_t)gx];
+    return ((code >> TIG_LIT25D_CLASS_SHIFT) & 15u) == 15u;
+}
+
 // The light of a lantern on a wall lies on the ground in front of it, and its
 // flame is up and to one side: a small, bright, yellow spot. Remembered, as
 // people walk in front of it.
@@ -632,7 +666,7 @@ static void lit_side_flame(LitLampMemo* memo, const uint32_t* src, int pitch_px,
             int g = (int)((p >> 8) & 0xFF);
             int b = (int)(p & 0xFF);
             float luma = ((float)r * 0.299f + (float)g * 0.587f + (float)b * 0.114f) / 255.0f;
-            if (luma > best && r >= g && r > b + 50) {
+            if (luma > best && r >= g && r > b + 50 && !lit_covered(x, y)) {
                 best = luma;
                 memo->side = true;
                 memo->side_x = (float)dx;
@@ -644,6 +678,8 @@ static void lit_side_flame(LitLampMemo* memo, const uint32_t* src, int pitch_px,
 
 static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
 {
+    lit_find_covers(w, h);
+
     for (int i = 0; i < lit_frame.num_lights && i < TIG_LIT25D_MAX_LIGHTS; i++) {
         TigLit25dLight* l = &lit_frame.lights[i];
         l->side = false;
@@ -655,6 +691,7 @@ static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
         int sy = (int)l->y + lit_frame.y;
         float best = 0.0f;
         int best_k = 0;
+        bool covered = false;
         for (int k = -6; k <= 90; k += 2) {
             int y = sy - k;
             if (y < 0 || y >= h) {
@@ -663,6 +700,10 @@ static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
             for (int dx = -2; dx <= 2; dx++) {
                 int x = sx + dx;
                 if (x < 0 || x >= w) {
+                    continue;
+                }
+                if (lit_covered(x, y)) {
+                    covered = true;
                     continue;
                 }
                 uint32_t p = src[(size_t)y * (size_t)pitch_px + (size_t)x];
@@ -699,6 +740,15 @@ static void lit_place_lamps(const uint32_t* src, int pitch_px, int w, int h)
                 && lit_roof_at((int)l->x, (int)l->y)
                 && lit_roof_at((int)l->x, (int)l->y - best_k)) {
                 flame = false;
+            }
+        } else if (covered && memo != NULL && (memo->flame || !flame)) {
+            // The flame may be under the cursor, a window or a text: trust
+            // what was seen before.
+            flame = memo->flame;
+            place = memo->z;
+            memo->at = SDL_GetTicks();
+            if (flame) {
+                memo->seen = memo->at;
             }
         } else {
             if (memo == NULL) {
