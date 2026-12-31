@@ -35,13 +35,25 @@ vec3 unveiled(ivec2 p) {
     return max(l.rgb - (1.0 - l.a) * u_veil.rgb, 0.0);
 }
 
+// open_water in lit25d-light.frag, number for number.
+float open_water(ivec2 p) {
+    float land = 0.0;
+    for (int k = 0; k < 24; k++) {
+        float r = 5.0 + float(k / 8) * 6.0;
+        float a = float(k) * 0.7853982 + float(k / 8) * 0.39;
+        ivec2 t = p + ivec2(floor(vec2(cos(a), sin(a) * 0.5) * r + 0.5));
+        if (id_at(t).y == 1u && ((texelFetch(u_id, t, 0).g >> 16) & 7u) == 4u) land += 1.0;
+    }
+    return 1.0 - smoothstep(0.0, 11.0, land);
+}
+
 // How much of the place around a shore pixel is water, 0..1 (the same idea as
 // shore_water in lit25d-light.frag). Bits of the depth order: 16 water, 17
 // shore, 19 painted (facades, piers).
 float water_part(ivec2 p) {
     uint bits = texelFetch(u_id, p, 0).g >> 16;
     if ((bits & 3u) == 0u) return 0.0;
-    if ((bits & 1u) != 0u && (bits & 8u) == 0u) return 1.0;
+    if ((bits & 1u) != 0u && (bits & 8u) == 0u) return open_water(p);
     bool painted = (bits & 8u) != 0u;
     float sum = 0.0;
     vec3 all = vec3(0.0);

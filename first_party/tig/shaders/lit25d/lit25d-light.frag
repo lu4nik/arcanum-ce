@@ -323,6 +323,20 @@ float shore_water(ivec2 p, ivec2 q) {
     }
     return smoothstep(0.35, 0.85, sum / 24.0);
 }
+// On a tile that is all water: 0 right at a natural bank that is all land (the
+// stones of a river), 1 some way off. Waves that stopped short at the tile's
+// edge would draw a straight line. The same in hdsprite-light.frag.
+float open_water(ivec2 q, float reach) {
+    float land = 0.0;
+    for (int k = 0; k < 24; k++) {
+        float r = (5.0 + float(k / 8) * 6.0) * reach;
+        float a = float(k) * 0.7853982 + float(k / 8) * 0.39;
+        ivec2 t = q + ivec2(floor(vec2(cos(a), sin(a) * 0.5) * r + 0.5));
+        uint c = code_at(t);
+        if (c != NONE && cls_of(c) == 0u && ((c >> 21) & 3u) == 0u && ((texelFetch(u_gbuf, t, 0).r >> 24) & 1u) != 0u) land += 1.0;
+    }
+    return 1.0 - smoothstep(0.0, 11.0, land);
+}
 vec3 water_fetch(vec2 sp) {
     sp = clamp(sp, vec2(0.0), vec2(textureSize(u_color, 0) - 2));
     ivec2 i0 = ivec2(floor(sp));
@@ -384,6 +398,8 @@ vec3 water_surface(ivec2 p, ivec2 q, uint code, vec3 src, float much) {
             // Foam only on short bits of a crest, right at the shore.
             float bit = smoothstep(0.55, 0.8, fog_noise((wp + vec2(0.0, u_time * 3.0)) / 32.0, 128.0));
             float foam = smoothstep(0.8, 1.0, c) * (1.0 - smoothstep(4.0, 18.0, dist)) * bit;
+            // None at stones: their tiles end in a straight line, and so would it.
+            if (foam > 0.0 && ((code >> 21) & 1u) != 0u) foam *= smoothstep(0.8, 1.0, open_water(q, 2.5));
             g_foam += vec3(0.78, 0.82, 0.84) * (0.35 + 0.65 * day) * foam * 0.26 * much;
         }
     }
@@ -613,7 +629,7 @@ void main() {
             vec3 v = around(p);
             much = smoothstep(0.0, 0.025, v.b - v.r * u_air.z * 1.25 - 0.012);
         } else {
-            much = ((code >> 21) & 1u) != 0u ? 1.0 : shore_water(p, q);
+            much = ((code >> 21) & 1u) != 0u ? open_water(q, 1.0) : shore_water(p, q);
         }
     }
     bool water = much > 0.01;

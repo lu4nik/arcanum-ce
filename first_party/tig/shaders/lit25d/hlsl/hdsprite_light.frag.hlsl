@@ -1,8 +1,8 @@
 cbuffer HdUniforms : register(b0, space3)
 {
-    int4 _59_u_size : packoffset(c0);
-    float4 _59_u_world : packoffset(c1);
-    float4 _59_u_veil : packoffset(c2);
+    int4 _62_u_size : packoffset(c0);
+    float4 _62_u_world : packoffset(c1);
+    float4 _62_u_veil : packoffset(c2);
 };
 
 Texture2D<uint4> u_id : register(t1, space2);
@@ -27,35 +27,35 @@ struct SPIRV_Cross_Output
 
 uint2 id_at(int2 p)
 {
-    bool _42 = p.x < 0;
-    bool _50;
-    if (!_42)
+    bool _45 = p.x < 0;
+    bool _53;
+    if (!_45)
     {
-        _50 = p.y < 0;
+        _53 = p.y < 0;
     }
     else
     {
-        _50 = _42;
+        _53 = _45;
     }
-    bool _64;
-    if (!_50)
+    bool _67;
+    if (!_53)
     {
-        _64 = p.x >= _59_u_size.x;
+        _67 = p.x >= _62_u_size.x;
     }
     else
     {
-        _64 = _50;
+        _67 = _53;
     }
-    bool _73;
-    if (!_64)
+    bool _76;
+    if (!_67)
     {
-        _73 = p.y >= _59_u_size.y;
+        _76 = p.y >= _62_u_size.y;
     }
     else
     {
-        _73 = _64;
+        _76 = _67;
     }
-    if (_73)
+    if (_76)
     {
         return uint2(0u, 0u);
     }
@@ -64,28 +64,55 @@ uint2 id_at(int2 p)
 
 uint shift_id(uint id, int2 o)
 {
-    int _99;
+    int _102;
     if ((id >> uint(31)) != 0u)
     {
-        _99 = -o.x;
+        _102 = -o.x;
     }
     else
     {
-        _99 = o.x;
+        _102 = o.x;
     }
-    int sx = _99;
+    int sx = _102;
     return uint((int(id) + sx) + (o.y * 1024));
 }
 
 float3 unveiled(int2 p)
 {
     float4 l = u_lit.Load(int3(p, 0));
-    return max(l.xyz - (_59_u_veil.xyz * (1.0f - l.w)), 0.0f.xxx);
+    return max(l.xyz - (_62_u_veil.xyz * (1.0f - l.w)), 0.0f.xxx);
 }
 
 float4 orig(uint id)
 {
     return u_orig.Load(int4(int3(int(id & 1023u), int((id >> uint(10)) & 1023u), int((id >> uint(20)) & 255u)), 0));
+}
+
+float open_water(int2 p)
+{
+    float land = 0.0f;
+    for (int k = 0; k < 24; k++)
+    {
+        float r = 5.0f + (float(k / 8) * 6.0f);
+        float a = (float(k) * 0.785398185253143310546875f) + (float(k / 8) * 0.38999998569488525390625f);
+        int2 t = p + int2(floor((float2(cos(a), sin(a) * 0.5f) * r) + 0.5f.xx));
+        int2 param = t;
+        bool _231 = id_at(param).y == 1u;
+        bool _245;
+        if (_231)
+        {
+            _245 = ((u_id.Load(int3(t, 0)).y >> uint(16)) & 7u) == 4u;
+        }
+        else
+        {
+            _245 = _231;
+        }
+        if (_245)
+        {
+            land += 1.0f;
+        }
+    }
+    return 1.0f - smoothstep(0.0f, 11.0f, land);
 }
 
 float water_part(int2 p)
@@ -95,19 +122,20 @@ float water_part(int2 p)
     {
         return 0.0f;
     }
-    bool _193 = (bits & 1u) != 0u;
-    bool _200;
-    if (_193)
+    bool _274 = (bits & 1u) != 0u;
+    bool _281;
+    if (_274)
     {
-        _200 = (bits & 8u) == 0u;
+        _281 = (bits & 8u) == 0u;
     }
     else
     {
-        _200 = _193;
+        _281 = _274;
     }
-    if (_200)
+    if (_281)
     {
-        return 1.0f;
+        int2 param = p;
+        return open_water(param);
     }
     bool painted = (bits & 8u) != 0u;
     float sum = 0.0f;
@@ -117,19 +145,19 @@ float water_part(int2 p)
         float r = (painted ? 1.0f : 2.0f) + (float(k / 8) * (painted ? 1.0f : 3.0f));
         float a = (float(k) * 0.785398185253143310546875f) + (float(k / 8) * 0.38999998569488525390625f);
         int2 t = p + int2(floor((float2(cos(a), sin(a) * 0.60000002384185791015625f) * r) + 0.5f.xx));
-        int2 param = t;
-        uint2 d = id_at(param);
-        bool _271 = d.x == 0u;
-        bool _278;
-        if (!_271)
+        int2 param_1 = t;
+        uint2 d = id_at(param_1);
+        bool _349 = d.x == 0u;
+        bool _356;
+        if (!_349)
         {
-            _278 = d.y != 1u;
+            _356 = d.y != 1u;
         }
         else
         {
-            _278 = _271;
+            _356 = _349;
         }
-        if (_278)
+        if (_356)
         {
             continue;
         }
@@ -138,8 +166,8 @@ float water_part(int2 p)
         {
             continue;
         }
-        uint param_1 = d.x;
-        float3 v = orig(param_1).xyz;
+        uint param_2 = d.x;
+        float3 v = orig(param_2).xyz;
         _all += float3(v.xz, 1.0f);
         if ((b & 1u) != 0u)
         {
@@ -175,38 +203,38 @@ void frag_main()
             int2 o = int2(i, j);
             int2 param_1 = p + o;
             uint2 d = id_at(param_1);
-            bool _421 = d.x == 0u;
-            bool _448;
-            if (!_421)
+            bool _498 = d.x == 0u;
+            bool _525;
+            if (!_498)
             {
-                bool _427 = c.y == 1u;
-                bool _433;
-                if (_427)
+                bool _504 = c.y == 1u;
+                bool _510;
+                if (_504)
                 {
-                    _433 = d.y == 1u;
+                    _510 = d.y == 1u;
                 }
                 else
                 {
-                    _433 = _427;
+                    _510 = _504;
                 }
-                bool _446;
-                if (!_433)
+                bool _523;
+                if (!_510)
                 {
                     uint param_2 = c.x;
                     int2 param_3 = o;
-                    _446 = d.x == shift_id(param_2, param_3);
+                    _523 = d.x == shift_id(param_2, param_3);
                 }
                 else
                 {
-                    _446 = _433;
+                    _523 = _510;
                 }
-                _448 = !_446;
+                _525 = !_523;
             }
             else
             {
-                _448 = _421;
+                _525 = _498;
             }
-            if (_448)
+            if (_525)
             {
                 continue;
             }
@@ -228,38 +256,38 @@ void frag_main()
             int2 o_1 = int2(i_1, j_1);
             int2 param_6 = p + o_1;
             uint2 d_1 = id_at(param_6);
-            bool _537 = d_1.x == 0u;
-            bool _564;
-            if (!_537)
+            bool _614 = d_1.x == 0u;
+            bool _641;
+            if (!_614)
             {
-                bool _543 = c.y == 1u;
-                bool _549;
-                if (_543)
+                bool _620 = c.y == 1u;
+                bool _626;
+                if (_620)
                 {
-                    _549 = d_1.y == 1u;
+                    _626 = d_1.y == 1u;
                 }
                 else
                 {
-                    _549 = _543;
+                    _626 = _620;
                 }
-                bool _562;
-                if (!_549)
+                bool _639;
+                if (!_626)
                 {
                     uint param_7 = c.x;
                     int2 param_8 = o_1;
-                    _562 = d_1.x == shift_id(param_7, param_8);
+                    _639 = d_1.x == shift_id(param_7, param_8);
                 }
                 else
                 {
-                    _562 = _549;
+                    _639 = _626;
                 }
-                _564 = !_562;
+                _641 = !_639;
             }
             else
             {
-                _564 = _537;
+                _641 = _614;
             }
-            if (_564)
+            if (_641)
             {
                 continue;
             }
@@ -271,17 +299,17 @@ void frag_main()
             m += 1.0f;
         }
     }
-    float _627;
+    float _704;
     if (c.y == 1u)
     {
         int2 param_11 = p;
-        _627 = water_part(param_11);
+        _704 = water_part(param_11);
     }
     else
     {
-        _627 = 0.0f;
+        _704 = 0.0f;
     }
-    float part = _627;
+    float part = _704;
     miss *= lerp(1.0f, 0.449999988079071044921875f, part);
     bool alone = true;
     for (int j_2 = -1; j_2 <= 1; j_2++)
@@ -290,19 +318,19 @@ void frag_main()
         {
             int2 param_12 = p + int2(i_2, j_2);
             uint d_2 = id_at(param_12).x;
-            bool _668 = d_2 != 0u;
-            bool _682;
-            if (_668)
+            bool _745 = d_2 != 0u;
+            bool _759;
+            if (_745)
             {
                 uint param_13 = d_2;
                 int2 param_14 = -int2(i_2, j_2);
-                _682 = shift_id(param_13, param_14) != c.x;
+                _759 = shift_id(param_13, param_14) != c.x;
             }
             else
             {
-                _682 = _668;
+                _759 = _745;
             }
-            if (_682)
+            if (_759)
             {
                 alone = false;
             }
