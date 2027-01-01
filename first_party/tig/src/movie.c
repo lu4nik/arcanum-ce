@@ -111,6 +111,7 @@ int tig_movie_play(const char* path, TigMovieFlags movie_flags, int sound_track)
 
     // Reset to black.
     tig_video_fill(NULL, tig_color_make(0, 0, 0));
+    tig_video_frame_changed();
     tig_video_flip();
 
     tig_video_fade(0, 0, 0.0f, 1);
@@ -121,6 +122,7 @@ int tig_movie_play(const char* path, TigMovieFlags movie_flags, int sound_track)
 
     stop = false;
     while (!stop && tig_movie_do_frame()) {
+        tig_video_frame_changed();
         tig_video_flip();
         tig_ping();
 
@@ -176,6 +178,7 @@ int tig_movie_play(const char* path, TigMovieFlags movie_flags, int sound_track)
 
     if ((movie_flags & TIG_MOVIE_NO_FINAL_FLIP) == 0) {
         tig_video_fill(NULL, tig_color_make(0, 0, 0));
+        tig_video_frame_changed();
         tig_video_flip();
     }
 

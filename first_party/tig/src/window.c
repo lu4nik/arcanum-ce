@@ -387,6 +387,7 @@ int tig_window_display(void)
     }
 
     if (tig_window_dirty_rects != NULL) {
+        tig_video_frame_changed();
         rc = tig_mouse_get_state(&mouse_state);
         if (rc != TIG_OK) {
             return rc;

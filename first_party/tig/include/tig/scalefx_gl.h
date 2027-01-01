@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "tig/rect.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -29,6 +31,18 @@ struct SDL_GPUTexture;
 bool tig_scalefx_gpu_attach(struct SDL_GPUDevice* device, const char* shader_dir);
 // src_tex = the frame when it is already on the device (then src is not read).
 struct SDL_GPUTexture* tig_scalefx_gpu_render(const uint32_t* src, int src_pitch_px, struct SDL_GPUTexture* src_tex, int w, int h);
+
+// Parts of the frame to draw (game pixels) when the rest of the last picture
+// still does; none = all of it. Every pass of the direct path goes through
+// tig_gpu_draw, which keeps to them.
+#define TIG_GPU_MAX_PARTS 24
+struct SDL_GPURenderPass;
+struct SDL_GPUColorTargetInfo;
+void tig_gpu_set_parts(const TigRect* parts, int count, int w, int h);
+// Before the pass begins: keep what the target holds, if only parts change.
+void tig_gpu_prepare_target(struct SDL_GPUColorTargetInfo* target);
+// A full-screen triangle into a target of this size that shows the frame.
+void tig_gpu_draw(struct SDL_GPURenderPass* rp, int target_w, int target_h);
 
 #ifdef __cplusplus
 }

@@ -124,6 +124,10 @@ void tig_video_set_overlay_visible(bool visible);
 // Local tweak: save the next presented frame as a BMP (testing aid).
 void tig_video_capture_next_frame(const char* path);
 void tig_video_set_scale(int percent);
+
+// The game has drawn something since the last flip. Without it only the
+// effects (water, fire, trees) move, and they are drawn less often.
+void tig_video_frame_changed(void);
 // Local tweak: caps presented frames per second (0 = no cap).
 void tig_video_set_max_fps(int fps);
 

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "tig/lit25d.h"
+#include "tig/scalefx_gl.h"
 #include "tig/window.h"
 
 #include "lit25d_shaders.h"
@@ -427,7 +428,7 @@ static void hd_flush_uploads(SDL_GPUCopyPass* copy)
     }
 }
 
-static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline, SDL_GPUTexture* target_tex, SDL_GPUTexture** textures, int num)
+static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline, SDL_GPUTexture* target_tex, int target_w, int target_h, SDL_GPUTexture** textures, int num)
 {
     SDL_GPUColorTargetInfo target;
     SDL_GPUTextureSamplerBinding bind[10];
@@ -439,8 +440,7 @@ static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline
 
     SDL_zero(target);
     target.texture = target_tex;
-    target.load_op = SDL_GPU_LOADOP_DONT_CARE;
-    target.store_op = SDL_GPU_STOREOP_STORE;
+    tig_gpu_prepare_target(&target);
     SDL_PushGPUFragmentUniformData(cmd, 0, &uniforms, sizeof(uniforms));
     SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &target, 1, NULL);
     SDL_BindGPUGraphicsPipeline(rp, pipeline);
@@ -449,7 +449,7 @@ static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline
         bind[i].sampler = hd_sampler;
     }
     SDL_BindGPUFragmentSamplers(rp, 0, bind, (Uint32)num);
-    SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+    tig_gpu_draw(rp, target_w, target_h);
     SDL_EndGPURenderPass(rp);
 }
 
@@ -510,11 +510,11 @@ SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, 
     SDL_EndGPUCopyPass(copy);
 
     SDL_GPUTexture* light_in[] = { lit, hd_id_tex, hd_orig_tex };
-    hd_pass(cmd, hd_light_pipeline, hd_ratio_tex, light_in, 3);
+    hd_pass(cmd, hd_light_pipeline, hd_ratio_tex, w, h, light_in, 3);
     SDL_GPUTexture* ground_in[] = { hd_below_tex, hd_orig_tex };
     for (int i = 0; i < 2; i++) {
         hd_world[3] = (float)i;
-        hd_pass(cmd, hd_ground_pipeline, hd_ground_tex[i], ground_in, 2);
+        hd_pass(cmd, hd_ground_pipeline, hd_ground_tex[i], w, h, ground_in, 2);
     }
     SDL_GPUTexture* in[] = { up, hd_id_tex, hd_ratio_tex, hd_hd_tex, hd_ground_tex[0], hd_ground_tex[1], lit, hd_below_tex, hd_glow_tex[1], hd_glow_tex[3] };
     // Flames, then blurred twice: close to them and wide.
@@ -529,9 +529,9 @@ SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, 
         SDL_GPUTexture* glow_in[] = { glow_pass[i][0] < 0 ? lit : hd_glow_tex[glow_pass[i][0]], hd_id_tex };
         hd_pass_arg[0] = glow_pass[i][2];
         hd_pass_arg[1] = glow_pass[i][3];
-        hd_pass(cmd, hd_glow_pipeline, hd_glow_tex[glow_pass[i][1]], glow_in, 2);
+        hd_pass(cmd, hd_glow_pipeline, hd_glow_tex[glow_pass[i][1]], (w + 3) / 4, (h + 3) / 4, glow_in, 2);
     }
     hd_pass_arg[0] = hd_pass_arg[1] = 0;
-    hd_pass(cmd, hd_pipeline, hd_out_tex, in, 10);
+    hd_pass(cmd, hd_pipeline, hd_out_tex, w * 3, h * 3, in, 10);
     return hd_out_tex;
 }

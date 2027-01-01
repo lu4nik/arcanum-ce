@@ -13,6 +13,7 @@
 #include "tig/lit25d.h"
 #include "tig/hd_sprites.h"
 #include "tig/parallel.h"
+#include "tig/scalefx_gl.h"
 #include "tig/mouse.h"
 #include "tig/video.h"
 #include "tig/window.h"
@@ -1244,8 +1245,7 @@ static SDL_GPUCommandBuffer* lit_encode(const uint32_t* src, int src_pitch_px, i
         SDL_GPUColorTargetInfo target;
         SDL_zero(target);
         target.texture = lit_out_tex;
-        target.load_op = SDL_GPU_LOADOP_DONT_CARE;
-        target.store_op = SDL_GPU_STOREOP_STORE;
+        tig_gpu_prepare_target(&target);
         SDL_PushGPUFragmentUniformData(cmd, 0, &lit_uniforms, sizeof(lit_uniforms));
         SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &target, 1, NULL);
         SDL_BindGPUGraphicsPipeline(rp, lit_light_pipeline);
@@ -1255,7 +1255,7 @@ static SDL_GPUCommandBuffer* lit_encode(const uint32_t* src, int src_pitch_px, i
             { lit_geo_tex, lit_sampler },
         };
         SDL_BindGPUFragmentSamplers(rp, 0, bind, 3);
-        SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+        tig_gpu_draw(rp, w, h);
         SDL_EndGPURenderPass(rp);
     }
 

@@ -771,6 +771,188 @@ static void tig_video_draw_world_overlay(const TigVideoOverlay* overlay, SDL_Tex
     }
 }
 
+// How long the lit HD picture may be shown again while the game itself draws
+// nothing new. Water, fire and trees do not need every refresh of a 144 Hz
+// screen, and this picture is most of the work of the graphics card. Shorter
+// than a 60 Hz frame, so slower screens lose nothing: 48 a second at 144 Hz,
+// 60 at 120 Hz.
+#define TIG_VIDEO_EFFECTS_NS 15500000
+
+// What the game changes in between (someone walks, the cursor moves) is drawn
+// at once, but only there: the frame is compared in squares of this size, and
+// this many squares around a change are drawn with it, for its shadow.
+#define TIG_VIDEO_CELL 32
+#define TIG_VIDEO_CELL_REACH 2
+
+typedef enum TigVideoRedraw {
+    TIG_VIDEO_REDRAW_NOTHING,
+    TIG_VIDEO_REDRAW_PARTS,
+    TIG_VIDEO_REDRAW_ALL,
+} TigVideoRedraw;
+
+static bool tig_video_changed = true;
+static Uint64 tig_video_effects_ns; // when all of it was drawn last
+static bool tig_video_effects_valid; // tig_video_sfx_texture is the lit frame
+static uint32_t* tig_video_drawn; // the game's frame it was made from
+static size_t tig_video_drawn_size;
+
+void tig_video_frame_changed(void)
+{
+    tig_video_changed = true;
+}
+
+// Takes the squares of the frame that differ from the drawn one into it, and
+// their surroundings into the rects. Returns the number of rects, -1 when
+// there is too much of it.
+static int tig_video_find_changes(TigRect* rects, int max_rects)
+{
+    static uint8_t* cells; // 1 = changed, 2 = near a change
+    static int cells_size;
+    SDL_Surface* surface = tig_video_state.surface;
+    int w = surface->w;
+    int h = surface->h;
+    int cw = (w + TIG_VIDEO_CELL - 1) / TIG_VIDEO_CELL;
+    int ch = (h + TIG_VIDEO_CELL - 1) / TIG_VIDEO_CELL;
+    int pitch = surface->pitch / 4;
+    const uint32_t* now = (const uint32_t*)surface->pixels;
+    bool any = false;
+
+    if (cells_size < cw * ch) {
+        SDL_free(cells);
+        cells = (uint8_t*)SDL_malloc((size_t)cw * ch);
+        cells_size = cells != NULL ? cw * ch : 0;
+        if (cells == NULL) {
+            return -1;
+        }
+    }
+    SDL_memset(cells, 0, (size_t)cw * ch);
+
+    for (int y = 0; y < h; y++) {
+        const uint32_t* a = now + (size_t)y * pitch;
+        uint32_t* b = tig_video_drawn + (size_t)y * pitch;
+        if (SDL_memcmp(a, b, (size_t)w * 4) == 0) {
+            continue;
+        }
+        for (int cx = 0; cx < cw; cx++) {
+            int x = cx * TIG_VIDEO_CELL;
+            size_t n = (size_t)SDL_min(TIG_VIDEO_CELL, w - x) * 4;
+            if (SDL_memcmp(a + x, b + x, n) != 0) {
+                SDL_memcpy(b + x, a + x, n);
+                cells[y / TIG_VIDEO_CELL * cw + cx] = 1;
+                any = true;
+            }
+        }
+    }
+    if (!any) {
+        return 0;
+    }
+
+    int covered = 0;
+    for (int cy = 0; cy < ch; cy++) {
+        for (int cx = 0; cx < cw; cx++) {
+            if (cells[cy * cw + cx] != 1) {
+                continue;
+            }
+            for (int y = SDL_max(cy - TIG_VIDEO_CELL_REACH, 0); y <= SDL_min(cy + TIG_VIDEO_CELL_REACH, ch - 1); y++) {
+                for (int x = SDL_max(cx - TIG_VIDEO_CELL_REACH, 0); x <= SDL_min(cx + TIG_VIDEO_CELL_REACH, cw - 1); x++) {
+                    if (cells[y * cw + x] == 0) {
+                        cells[y * cw + x] = 2;
+                        covered++;
+                    }
+                }
+            }
+            covered++;
+        }
+    }
+    if (covered > cw * ch / 2) {
+        return -1;
+    }
+
+    // Runs of squares; equal ones below each other become one rect.
+    int count = 0;
+    for (int cy = 0; cy < ch; cy++) {
+        for (int cx = 0; cx < cw; cx++) {
+            if (cells[cy * cw + cx] == 0) {
+                continue;
+            }
+            int from = cx;
+            while (cx < cw && cells[cy * cw + cx] != 0) {
+                cx++;
+            }
+            TigRect rect;
+            rect.x = from * TIG_VIDEO_CELL;
+            rect.y = cy * TIG_VIDEO_CELL;
+            rect.width = SDL_min(cx * TIG_VIDEO_CELL, w) - rect.x;
+            rect.height = SDL_min(rect.y + TIG_VIDEO_CELL, h) - rect.y;
+            bool joined = false;
+            for (int i = count - 1; i >= 0 && !joined; i--) {
+                if (rects[i].x == rect.x && rects[i].width == rect.width && rects[i].y + rects[i].height == rect.y) {
+                    rects[i].height += rect.height;
+                    joined = true;
+                }
+            }
+            if (!joined) {
+                if (count == max_rects) {
+                    return -1;
+                }
+                rects[count++] = rect;
+            }
+        }
+    }
+    return count;
+}
+
+// How much of the lit HD picture has to be drawn for this frame.
+static TigVideoRedraw tig_video_redraw(TigRect* rects, int max_rects, int* num_rects)
+{
+    // Test aid: ARCANUM_REDRAW_ALL=1 draws every frame anew.
+    static int all = -1;
+    if (all < 0) {
+        all = SDL_getenv("ARCANUM_REDRAW_ALL") != NULL;
+    }
+
+    SDL_Surface* surface = tig_video_state.surface;
+    if (all
+        || !tig_video_effects_valid
+        || tig_video_smooth != 3
+        || tig_lit25d_mode() == 0
+        || tig_video_sfx_texture == NULL
+        || tig_video_drawn_size != (size_t)surface->pitch * (size_t)surface->h
+        || SDL_GetTicksNS() - tig_video_effects_ns >= TIG_VIDEO_EFFECTS_NS) {
+        return TIG_VIDEO_REDRAW_ALL;
+    }
+    if (!tig_video_changed) {
+        return TIG_VIDEO_REDRAW_NOTHING;
+    }
+    int count = tig_video_find_changes(rects, max_rects);
+    if (count < 0) {
+        return TIG_VIDEO_REDRAW_ALL;
+    }
+    *num_rects = count;
+    return count > 0 ? TIG_VIDEO_REDRAW_PARTS : TIG_VIDEO_REDRAW_NOTHING;
+}
+
+// Notes what the lit HD picture now shows.
+static void tig_video_redrawn(TigVideoRedraw redraw, bool valid, Uint64 started)
+{
+    tig_video_effects_valid = valid;
+    if (!valid || redraw != TIG_VIDEO_REDRAW_ALL) {
+        return;
+    }
+    tig_video_effects_ns = started;
+
+    SDL_Surface* surface = tig_video_state.surface;
+    size_t size = (size_t)surface->pitch * (size_t)surface->h;
+    if (tig_video_drawn_size != size) {
+        SDL_free(tig_video_drawn);
+        tig_video_drawn = (uint32_t*)SDL_malloc(size);
+        tig_video_drawn_size = tig_video_drawn != NULL ? size : 0;
+    }
+    if (tig_video_drawn != NULL) {
+        SDL_memcpy(tig_video_drawn, surface->pixels, size);
+    }
+}
+
 int tig_video_flip(void)
 {
     // Local tweak: optional frame-cost log (ARCANUM_FLIP_BENCH=1).
@@ -784,10 +966,20 @@ int tig_video_flip(void)
 
     // Local experiment: 2.5D lighting pass. Lights a copy of the frame and
     // presents that instead, so the game's own (dirty-rect) frame stays intact.
-    tig_hd_set_frame(NULL, 0, 0, NULL);
+    TigRect parts[TIG_GPU_MAX_PARTS];
+    int num_parts = 0;
+    TigVideoRedraw redraw = tig_video_redraw(parts, TIG_GPU_MAX_PARTS, &num_parts);
+    bool repeat = redraw == TIG_VIDEO_REDRAW_NOTHING;
+    tig_gpu_set_parts(parts, num_parts, tig_video_state.surface->w, tig_video_state.surface->h);
+    Uint64 effects_start = SDL_GetTicksNS();
+    if (!repeat) {
+        tig_hd_set_frame(NULL, 0, 0, NULL);
+    }
     SDL_Surface* unlit_surface = tig_video_state.surface;
     SDL_GPUTexture* lit_texture = NULL;
-    if (tig_lit25d_mode() != 0
+    if (repeat) {
+        // Nothing to light.
+    } else if (tig_lit25d_mode() != 0
         && SDL_BYTESPERPIXEL(unlit_surface->format) == 4
         && tig_video_smooth == 3
         && tig_video_sfx_attach()
@@ -831,7 +1023,10 @@ int tig_video_flip(void)
 
     SDL_Texture* smooth = NULL;
     bool direct = false;
-    if (tig_video_smooth && SDL_BYTESPERPIXEL(tig_video_state.surface->format) == 4) {
+    if (repeat) {
+        smooth = tig_video_sfx_texture;
+        direct = true;
+    } else if (tig_video_smooth && SDL_BYTESPERPIXEL(tig_video_state.surface->format) == 4) {
         if (tig_video_smooth == 3) {
             smooth = tig_video_scalefx_direct(lit_texture);
             direct = smooth != NULL;
@@ -840,6 +1035,8 @@ int tig_video_flip(void)
             smooth = tig_video_smooth_frame();
         }
     }
+
+    tig_gpu_set_parts(NULL, 0, 0, 0);
 
     // The direct path has no CPU copy to keep UI windows crisp in, so it
     // draws them from the plain frame on top (SmoothUI=0).
@@ -852,6 +1049,10 @@ int tig_video_flip(void)
         SDL_UpdateTexture(tig_video_state.texture, NULL, tig_video_state.surface->pixels, tig_video_state.surface->pitch);
     }
     tig_video_state.surface = unlit_surface;
+    if (!repeat) {
+        tig_video_redrawn(redraw, direct && lit_texture != NULL, effects_start);
+    }
+    tig_video_changed = false;
 
     // Local tweak: letterbox bars must stay black (the filter label leaves the
     // draw colour white).
@@ -896,13 +1097,18 @@ int tig_video_flip(void)
     if (flip_bench) {
         // Time the work up to the present call (vsync wait excluded).
         SDL_FlushRenderer(tig_video_state.renderer);
+        static int flip_repeats;
+        static int flip_parts;
+        flip_repeats += repeat;
+        flip_parts += redraw == TIG_VIDEO_REDRAW_PARTS;
         flip_total += SDL_GetTicksNS() - flip_start;
         if (++flip_count == 300) {
             SDL_PropertiesID props = SDL_GetRendererProperties(tig_video_state.renderer);
-            SDL_Log("Flip bench [%s, filter %d]: %.2f ms/frame",
+            SDL_Log("Flip bench [%s, filter %d]: %.2f ms/frame, of %d: %d repeated, %d in parts, %d fps",
                 SDL_GetStringProperty(props, SDL_PROP_RENDERER_NAME_STRING, "?"),
                 tig_video_smooth,
-                (double)flip_total / flip_count / 1e6);
+                (double)flip_total / flip_count / 1e6, flip_count, flip_repeats, flip_parts, tig_video_state.fps);
+            flip_repeats = flip_parts = 0;
             flip_total = 0;
             flip_count = 0;
         }

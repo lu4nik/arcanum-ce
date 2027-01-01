@@ -199,6 +199,46 @@ static SDL_GPUShader* load_shader(const char* shader_dir, const char* name, bool
     return shader;
 }
 
+static TigRect gpu_parts[TIG_GPU_MAX_PARTS];
+static int gpu_num_parts;
+static int gpu_parts_w;
+static int gpu_parts_h;
+
+void tig_gpu_set_parts(const TigRect* parts, int count, int w, int h)
+{
+    gpu_num_parts = count <= TIG_GPU_MAX_PARTS ? count : 0;
+    gpu_parts_w = w;
+    gpu_parts_h = h;
+    for (int i = 0; i < gpu_num_parts; i++) {
+        gpu_parts[i] = parts[i];
+    }
+}
+
+void tig_gpu_prepare_target(SDL_GPUColorTargetInfo* target)
+{
+    target->load_op = gpu_num_parts > 0 ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_DONT_CARE;
+    target->store_op = SDL_GPU_STOREOP_STORE;
+}
+
+void tig_gpu_draw(SDL_GPURenderPass* rp, int target_w, int target_h)
+{
+    if (gpu_num_parts == 0) {
+        SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+        return;
+    }
+    for (int i = 0; i < gpu_num_parts; i++) {
+        const TigRect* part = &gpu_parts[i];
+        SDL_Rect rect;
+        rect.x = part->x * target_w / gpu_parts_w;
+        rect.y = part->y * target_h / gpu_parts_h;
+        // Rounded up, for the targets that are smaller than the frame.
+        rect.w = ((part->x + part->width) * target_w + gpu_parts_w - 1) / gpu_parts_w - rect.x;
+        rect.h = ((part->y + part->height) * target_h + gpu_parts_h - 1) / gpu_parts_h - rect.y;
+        SDL_SetGPUScissor(rp, &rect);
+        SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+    }
+}
+
 static void free_targets(void)
 {
     for (int i = 0; i < SFX_PASSES; i++) {
@@ -488,8 +528,7 @@ static SDL_GPUCommandBuffer* sfx_encode(const uint32_t* src, int src_pitch_px, S
         SDL_GPUColorTargetInfo target;
         SDL_zero(target);
         target.texture = pass->tex;
-        target.load_op = SDL_GPU_LOADOP_DONT_CARE;
-        target.store_op = SDL_GPU_STOREOP_STORE;
+        tig_gpu_prepare_target(&target);
 
         SDL_GPURenderPass* rp = SDL_BeginGPURenderPass(cmd, &target, 1, NULL);
         SDL_BindGPUGraphicsPipeline(rp, pass->pipeline);
@@ -503,7 +542,7 @@ static SDL_GPUCommandBuffer* sfx_encode(const uint32_t* src, int src_pitch_px, S
         bind[1].sampler = sfx_sampler;
         SDL_BindGPUFragmentSamplers(rp, 0, bind, (Uint32)sfx_samplers[i]);
 
-        SDL_DrawGPUPrimitives(rp, 3, 1, 0, 0);
+        tig_gpu_draw(rp, pass->width, pass->height);
         SDL_EndGPURenderPass(rp);
     }
 
