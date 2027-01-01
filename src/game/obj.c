@@ -1,5 +1,9 @@
 #include "game/obj.h"
 
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
+
 #include <inttypes.h>
 
 #include "game/item.h"
@@ -567,6 +571,55 @@ static int obj_scalar_handle_field_cnt;
 // 0x5D1134
 static int obj_array_handle_field_cnt;
 
+// CE: The version of everything that maximum health and fatigue are made of, or
+// 0 while they may not be remembered. See `obj_stats_version`.
+static unsigned int obj_stats_version_cur;
+static unsigned int obj_stats_version_last;
+
+static void obj_stats_version_next(void)
+{
+    if (++obj_stats_version_last == 0) {
+        obj_stats_version_last = 1;
+    }
+
+    if (obj_stats_version_cur != 0) {
+        obj_stats_version_cur = obj_stats_version_last;
+    }
+}
+
+static void obj_stats_touch(int fld)
+{
+    switch (fld) {
+    case OBJ_F_HP_PTS:
+    case OBJ_F_HP_ADJ:
+    case OBJ_F_CRITTER_FATIGUE_PTS:
+    case OBJ_F_CRITTER_FATIGUE_ADJ:
+    case OBJ_F_CRITTER_STAT_BASE_IDX:
+    case OBJ_F_CRITTER_EFFECTS_IDX:
+        obj_stats_version_next();
+        break;
+    }
+}
+
+// CE: Critters looking for enemies ask over and over whether the same others
+// are alive, which adds up their stats with all the effects each time. While
+// the events of one tick are processed, `object_hp_max` and
+// `critter_fatigue_max` remember their results for as long as this stays the
+// same.
+unsigned int obj_stats_version(void)
+{
+    return obj_stats_version_cur;
+}
+
+void obj_stats_remember(bool enabled)
+{
+    obj_stats_version_cur = 0;
+    obj_stats_version_next();
+    if (enabled) {
+        obj_stats_version_cur = obj_stats_version_last;
+    }
+}
+
 // 0x405110
 bool obj_init(GameInitInfo* init_info)
 {
@@ -841,6 +894,8 @@ void obj_create_proto(int type, int64_t* obj_ptr)
 // 0x4058E0
 void obj_create_inst(int64_t proto_obj, int64_t loc, int64_t* obj_ptr)
 {
+    obj_stats_version_next();
+
     Object* object;
     int64_t obj;
     Object* prototype;
@@ -895,6 +950,8 @@ void obj_create_inst(int64_t proto_obj, int64_t loc, int64_t* obj_ptr)
 // 0x405B30
 void obj_create_inst_with_oid(int64_t proto_obj, int64_t loc, ObjectID oid, int64_t* obj_ptr)
 {
+    obj_stats_version_next();
+
     Object* object;
 
     obj_create_inst(proto_obj, loc, obj_ptr);
@@ -926,6 +983,8 @@ bool obj_is_proto(int64_t obj)
 // 0x405BF0
 void obj_deallocate(int64_t obj)
 {
+    obj_stats_version_next();
+
     Object* object;
     int fld;
 
@@ -962,6 +1021,8 @@ void obj_deallocate(int64_t obj)
 // 0x405CC0
 void sub_405CC0(int64_t obj)
 {
+    obj_stats_version_next();
+
     Object* object;
     int fld;
 
@@ -990,6 +1051,8 @@ void sub_405CC0(int64_t obj)
 // 0x405D60
 void sub_405D60(int64_t* new_obj_ptr, int64_t obj)
 {
+    obj_stats_version_next();
+
     int64_t new_obj;
     Object* new_object;
     Object* object;
@@ -1035,6 +1098,8 @@ void sub_405D60(int64_t* new_obj_ptr, int64_t obj)
 // 0x406010
 void obj_perm_dup(int64_t* copy_obj_ptr, int64_t existing_obj)
 {
+    obj_stats_version_next();
+
     int64_t copy_obj;
     Object* copy_object;
     Object* existing_object;
@@ -1110,6 +1175,8 @@ void obj_perm_dup(int64_t* copy_obj_ptr, int64_t existing_obj)
 // 0x406210
 void obj_inst_dup(int64_t* copy, int64_t obj, ObjectID* oids)
 {
+    obj_stats_version_next();
+
     Object* object;
     int inventory_num_fld;
     int inventory_list_fld;
@@ -1232,6 +1299,8 @@ bool obj_write(TigFile* stream, int64_t obj)
 // 0x406600
 bool obj_read(TigFile* stream, int64_t* obj_handle_ptr)
 {
+    obj_stats_version_next();
+
     ObjectID oid;
     bool ret;
 
@@ -1278,6 +1347,8 @@ void obj_write_mem(uint8_t** data_ptr, int* size_ptr, int64_t obj)
 // 0x406730
 bool obj_read_mem(uint8_t* data, int64_t* obj_ptr)
 {
+    obj_stats_version_next();
+
     ObjectID oid;
     bool ret;
 
@@ -1367,6 +1438,8 @@ bool obj_dif_write(TigFile* stream, int64_t obj)
 // 0x406930
 bool obj_dif_read(TigFile* stream, int64_t obj)
 {
+    obj_stats_version_next();
+
     Object* object;
     unsigned int marker;
     ObjectID oid;
@@ -1456,6 +1529,8 @@ bool obj_dif_read(TigFile* stream, int64_t obj)
 // 0x406B80
 void sub_406B80(int64_t obj)
 {
+    obj_stats_version_next();
+
     Object* object;
     int cnt;
     int index;
@@ -1782,6 +1857,41 @@ unsigned int obj_arrayfield_uint32_get(int64_t obj, int fld, int index)
     return value;
 }
 
+// CE: Reads the whole array at once: returns its length and copies up to `max`
+// values. The same as `obj_arrayfield_length_get` and a
+// `obj_arrayfield_uint32_get` for each, without finding the array every time.
+int obj_arrayfield_uint32_get_all(int64_t obj, int fld, unsigned int* values, int max)
+{
+    Object* object;
+    SizeableArray** sa_ptr;
+    int cnt;
+
+    object = obj_lock(obj);
+    if (!object_field_valid(object->type, fld)) {
+        object_field_not_exists(object, fld);
+        obj_unlock(obj);
+        return 0;
+    }
+
+    if (object->prototype_oid.type == OID_TYPE_BLOCKED) {
+        sa_ptr = (SizeableArray**)&(object->data[sub_40CB40(object, fld)]);
+    } else if (sub_40D320(object, fld)) {
+        sa_ptr = (SizeableArray**)&(object->data[sub_40D230(object, fld)]);
+    } else {
+        Object* proto = obj_lock(obj_get_prototype_handle(object));
+        sa_ptr = (SizeableArray**)&(proto->data[sub_40CB40(proto, fld)]);
+    }
+
+    cnt = 0;
+    if (*sa_ptr != NULL) {
+        cnt = sa_count(sa_ptr);
+        sa_get_first(sa_ptr, cnt < max ? cnt : max, values);
+    }
+    obj_unlock(obj);
+
+    return cnt;
+}
+
 // 0x4074E0
 void obj_arrayfield_uint32_set(int64_t obj, int fld, int index, unsigned int value)
 {
@@ -2064,6 +2174,8 @@ void obj_arrayfield_pc_quest_copy_to_flat(int64_t obj, int fld, int cnt, void* d
 // 0x407D50
 void obj_field_reset(int64_t obj, int fld)
 {
+    obj_stats_touch(fld);
+
     Object* object;
 
     object = obj_lock(obj);
@@ -2379,6 +2491,8 @@ void obj_unlock(int64_t obj)
 // 0x408760
 void obj_field_store(Object* object, int fld, void* value_ptr)
 {
+    obj_stats_touch(fld);
+
     ObjDataDescriptor store_op;
     int storage_idx;
 
@@ -2430,6 +2544,8 @@ void obj_field_store(Object* object, int fld, void* value_ptr)
 // 0x4088B0
 void obj_arrayfield_store(Object* object, int fld, int index, void* value_ptr)
 {
+    obj_stats_touch(fld);
+
     ObjDataDescriptor store_op;
     int storage_idx;
 
@@ -2626,6 +2742,8 @@ void sub_408D60(Object* object, int fld, int* value_ptr)
 // 0x408E70
 void sub_408E70(Object* object, int fld, int value)
 {
+    obj_stats_touch(fld);
+
     ObjDataDescriptor v1;
 
     if (object->prototype_oid.type == OID_TYPE_BLOCKED) {
@@ -2681,6 +2799,8 @@ bool sub_408F40(Object* object, int fld, SizeableArray*** ptr, int64_t* proto_ha
 // 0x409000
 void obj_set_defaults(int64_t obj)
 {
+    obj_stats_version_next();
+
     int index;
     int type;
     unsigned int flags;
@@ -4976,9 +5096,22 @@ bool object_inst_enumerate_available_fields_func(Object* object, int begin, int 
 int sub_40D230(Object* object, int fld)
 {
     int v1 = 0;
-    int index;
+    int index = 0;
+    int cnt = object_fields[fld].change_array_idx;
 
-    for (index = 0; index < object_fields[fld].change_array_idx; index++) {
+#ifdef __ARM_NEON
+    // CE: Every read of a field comes through here. The bits of up to four
+    // words are counted at once.
+    for (; index + 4 <= cnt; index += 4) {
+        v1 += vaddvq_u8(vcntq_u8(vld1q_u8((const uint8_t*)&(object->field_48[index]))));
+    }
+    if (index + 2 <= cnt) {
+        v1 += vaddv_u8(vcnt_u8(vld1_u8((const uint8_t*)&(object->field_48[index]))));
+        index += 2;
+    }
+#endif
+
+    for (; index < cnt; index++) {
         v1 += bitset_count_bits(object->field_48[index], 32);
     }
 

@@ -101,6 +101,7 @@ static int64_t ai_choose_target(int64_t attacker_obj, int64_t candidate1_obj, in
 static void sub_4AB2A0(int64_t a1, int64_t a2);
 static bool ai_should_flee(int64_t source_obj, int64_t target_obj);
 static int64_t ai_find_target(int64_t a1);
+static bool ai_noticing_matters(int64_t critter_obj, int64_t other_obj);
 static bool sub_4AB990(int64_t a1, int64_t a2);
 static void sub_4ABC20(Ai* ai);
 static bool sub_4ABC70(Ai* ai);
@@ -1903,6 +1904,33 @@ int ai_critter_fatigue_ratio(int64_t obj)
     return 100 * critter_fatigue_current(obj) / critter_fatigue_max(obj);
 }
 
+// CE: Whether anything in `ai_find_target` depends on `critter_obj` seeing or
+// hearing `other_obj`. To find that out a path is laid to everybody around, a
+// few times a second for every critter, while most of them are neither enemies
+// nor in a fight.
+bool ai_noticing_matters(int64_t critter_obj, int64_t other_obj)
+{
+    Script scr;
+    int danger_type;
+
+    if (obj_field_int32_get(other_obj, OBJ_F_TYPE) != OBJ_TYPE_NPC) {
+        return true;
+    }
+
+    // The script may do anything, it runs only for those who are noticed.
+    obj_arrayfield_script_get(critter_obj, OBJ_F_SCRIPTS_IDX, SAP_WILL_KOS, &scr);
+    if (scr.num != 0) {
+        return true;
+    }
+
+    ai_danger_source(other_obj, &danger_type, NULL);
+    if (danger_type != AI_DANGER_SOURCE_TYPE_NONE) {
+        return true;
+    }
+
+    return ai_check_kos(critter_obj, other_obj) != AI_KOS_NO;
+}
+
 // 0x4AB460
 int64_t ai_find_target(int64_t critter_obj)
 {
@@ -1986,8 +2014,9 @@ int64_t ai_find_target(int64_t critter_obj)
 
         for (idx = 0; idx < cnt; idx++) {
             concealed = critter_is_concealed(handles[idx]);
-            if (ai_can_hear(critter_obj, handles[idx], concealed_to_loudness(concealed)) == 0
-                || ai_can_see(critter_obj, handles[idx]) == 0) {
+            if (ai_noticing_matters(critter_obj, handles[idx])
+                && (ai_can_hear(critter_obj, handles[idx], concealed_to_loudness(concealed)) == 0
+                    || ai_can_see(critter_obj, handles[idx]) == 0)) {
                 obj_type = obj_field_int32_get(handles[idx], OBJ_F_TYPE);
                 if (obj_type == OBJ_TYPE_PC
                     && critter_is_concealed(handles[idx])) {

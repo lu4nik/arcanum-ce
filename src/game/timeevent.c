@@ -819,7 +819,18 @@ void timeevent_ping(tig_timestamp_t timestamp)
         delta = 250;
     }
 
+    // Local test hook: ARCANUM_FLIP_BENCH=1 logs the time spent here.
+    static int bench = -1;
+    static Uint64 bench_total;
+    static Uint64 bench_since;
+    if (bench < 0) {
+        bench = SDL_getenv("ARCANUM_FLIP_BENCH") != NULL;
+        bench_since = SDL_GetTicksNS();
+    }
+    Uint64 bench_start = bench ? SDL_GetTicksNS() : 0;
+
     timeevent_in_ping = true;
+    obj_stats_remember(true);
     datetime_add_milliseconds(&timeevent_real_time, delta);
 
     if (tig_net_is_active()
@@ -897,8 +908,19 @@ void timeevent_ping(tig_timestamp_t timestamp)
     }
 
     timeevent_in_ping = false;
+    obj_stats_remember(false);
 
     sub_45B750();
+
+    if (bench) {
+        Uint64 now = SDL_GetTicksNS();
+        bench_total += now - bench_start;
+        if (now - bench_since >= 3000000000u) {
+            tig_debug_printf("Event bench: %.1f ms of every second\n", (double)bench_total * 1000.0 / (now - bench_since));
+            bench_total = 0;
+            bench_since = now;
+        }
+    }
 
     if (tig_net_is_active()
         && tig_net_is_host()

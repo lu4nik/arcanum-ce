@@ -499,7 +499,7 @@ int critter_fatigue_damage_set(int64_t obj, int value)
  *
  * 0x45D670
  */
-int critter_fatigue_max(int64_t obj)
+static int critter_fatigue_max_calc(int64_t obj)
 {
     int fatigue_pts;
     int fatigue_adj;
@@ -521,6 +521,46 @@ int critter_fatigue_max(int64_t obj)
 
     // PTS * 4 + ADJ + 2 * (LVL + CN) + WP + 4
     return effect_adjust_max_fatigue(obj, fatigue_pts * 4 + fatigue_adj + 2 * (level + constitution) + willpower + 4);
+}
+
+// CE: See `obj_stats_version`.
+int critter_fatigue_max(int64_t obj)
+{
+    static struct {
+        int64_t obj;
+        unsigned int version;
+        int value;
+    } cache[512];
+    static int check = -1;
+    unsigned int version = obj_stats_version();
+    unsigned int slot;
+
+    // What player characters can do also depends on where they stand.
+    if (version == 0 || obj_field_int32_get(obj, OBJ_F_TYPE) != OBJ_TYPE_NPC) {
+        return critter_fatigue_max_calc(obj);
+    }
+
+    slot = (unsigned int)(obj >> 29) % SDL_arraysize(cache);
+    if (cache[slot].version != version || cache[slot].obj != obj) {
+        cache[slot].value = critter_fatigue_max_calc(obj);
+        cache[slot].obj = obj;
+        cache[slot].version = version;
+    } else {
+        // Local test hook: ARCANUM_STATS_CHECK=1 compares with a fresh result.
+        if (check < 0) {
+            check = SDL_getenv("ARCANUM_STATS_CHECK") != NULL;
+        }
+        if (check) {
+            static int hits;
+            if (cache[slot].value != critter_fatigue_max_calc(obj)) {
+                tig_debug_printf("Stats check: critter_fatigue_max WRONG\n");
+            } else if (++hits % 10000 == 0) {
+                tig_debug_printf("Stats check: critter_fatigue_max %d right\n", hits);
+            }
+        }
+    }
+
+    return cache[slot].value;
 }
 
 /**

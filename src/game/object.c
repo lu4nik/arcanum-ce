@@ -1948,7 +1948,7 @@ int object_hp_damage_set(int64_t obj, int value)
 }
 
 // 0x43D5A0
-int object_hp_max(int64_t obj)
+static int object_hp_max_calc(int64_t obj)
 {
     int value;
     int obj_type;
@@ -1959,6 +1959,46 @@ int object_hp_max(int64_t obj)
         value = effect_adjust_max_hit_points(obj, sub_43D630(obj) + value);
     }
     return value;
+}
+
+// CE: See `obj_stats_version`.
+int object_hp_max(int64_t obj)
+{
+    static struct {
+        int64_t obj;
+        unsigned int version;
+        int value;
+    } cache[512];
+    static int check = -1;
+    unsigned int version = obj_stats_version();
+    unsigned int slot;
+
+    // What player characters can do also depends on where they stand.
+    if (version == 0 || obj_field_int32_get(obj, OBJ_F_TYPE) != OBJ_TYPE_NPC) {
+        return object_hp_max_calc(obj);
+    }
+
+    slot = (unsigned int)(obj >> 29) % SDL_arraysize(cache);
+    if (cache[slot].version != version || cache[slot].obj != obj) {
+        cache[slot].value = object_hp_max_calc(obj);
+        cache[slot].obj = obj;
+        cache[slot].version = version;
+    } else {
+        // Local test hook: ARCANUM_STATS_CHECK=1 compares with a fresh result.
+        if (check < 0) {
+            check = SDL_getenv("ARCANUM_STATS_CHECK") != NULL;
+        }
+        if (check) {
+            static int hits;
+            if (cache[slot].value != object_hp_max_calc(obj)) {
+                tig_debug_printf("Stats check: object_hp_max WRONG\n");
+            } else if (++hits % 10000 == 0) {
+                tig_debug_printf("Stats check: object_hp_max %d right\n", hits);
+            }
+        }
+    }
+
+    return cache[slot].value;
 }
 
 // 0x43D600
@@ -3828,10 +3868,12 @@ void object_list_rect(LocRect* loc_rect, unsigned int flags, ObjectList* objects
             for (row = 0; row < v2->num_cols; row++) {
                 if (obj_find_walk_first(v2->sector_ids[row], &obj, &iter)) {
                     do {
-                        if (!sub_43D940(obj)
+                        // CE: The type goes first: it is the cheapest to read
+                        // and rules out most of the sector.
+                        if (types[obj_field_int32_get(obj, OBJ_F_TYPE)]
+                            && !sub_43D940(obj)
                             && (obj_field_int32_get(obj, OBJ_F_FLAGS) & OF_INVENTORY) == 0
-                            && (dword_5E2F88 & obj_field_int32_get(obj, OBJ_F_FLAGS)) == 0
-                            && types[obj_field_int32_get(obj, OBJ_F_TYPE)]) {
+                            && (dword_5E2F88 & obj_field_int32_get(obj, OBJ_F_FLAGS)) == 0) {
                             loc = obj_field_int64_get(obj, OBJ_F_LOCATION);
                             if (LOCATION_GET_X(loc) >= loc_rect->x1
                                 && LOCATION_GET_X(loc) <= loc_rect->x2

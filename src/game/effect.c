@@ -77,6 +77,9 @@ typedef struct Effect {
     int operators[MAX_CHANGE_COUNT];
 } Effect;
 
+// CE: Critters have a few effects, rarely more than twenty.
+#define EFFECT_READ_COUNT 64
+
 static void effect_parse(int num, char* text);
 static void effect_remove_internal(int64_t obj, int index);
 static int effect_adjust_func(int64_t obj, int id, int value, Effect* tbl, bool ignore_innate_effects);
@@ -754,6 +757,9 @@ int effect_adjust_func(int64_t obj, int id, int value, Effect* tbl, bool ignore_
     int min = -1;
     int max = -1;
     int percents = 0;
+    // CE: Read at once, every stat of every critter in sight goes through here
+    // many times a second.
+    unsigned int effects[EFFECT_READ_COUNT];
 
     // Ensure the object is a critter.
     if (!obj_type_is_critter(obj_field_int32_get(obj, OBJ_F_TYPE))) {
@@ -761,14 +767,16 @@ int effect_adjust_func(int64_t obj, int id, int value, Effect* tbl, bool ignore_
     }
 
     // Retrieve the number of effects applied to the critter.
-    cnt = obj_arrayfield_length_get(obj, OBJ_F_CRITTER_EFFECTS_IDX);
+    cnt = obj_arrayfield_uint32_get_all(obj, OBJ_F_CRITTER_EFFECTS_IDX, effects, EFFECT_READ_COUNT);
     if (cnt <= 0) {
         return value;
     }
 
     // Process each effect.
     for (index = 0; index < cnt; index++) {
-        effect = obj_arrayfield_uint32_get(obj, OBJ_F_CRITTER_EFFECTS_IDX, index);
+        effect = index < EFFECT_READ_COUNT
+            ? effects[index]
+            : obj_arrayfield_uint32_get(obj, OBJ_F_CRITTER_EFFECTS_IDX, index);
 
         // Filter out innate effects.
         if (ignore_innate_effects) {

@@ -220,6 +220,23 @@ bool sa_has(SizeableArray** sa_ptr, int key)
     return bitset_test((*sa_ptr)->bitset_id, key);
 }
 
+// CE: Copies the values of the keys 0..cnt-1, the same as `sa_get` for each.
+void sa_get_first(SizeableArray** sa_ptr, int cnt, void* values)
+{
+    int size = (*sa_ptr)->size;
+    int key;
+
+    if (cnt <= (*sa_ptr)->count && bitset_rank((*sa_ptr)->bitset_id, cnt) == cnt) {
+        // No gaps: the values lie in a row.
+        memcpy(values, sa_data(*sa_ptr), (size_t)size * cnt);
+        return;
+    }
+
+    for (key = 0; key < cnt; key++) {
+        sa_get(sa_ptr, key, (uint8_t*)values + (size_t)size * key);
+    }
+}
+
 /**
  * Removes the element with the given key.
  *

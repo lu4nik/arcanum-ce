@@ -9,6 +9,9 @@ typedef struct SizeableArray {
     int bitset_id;
 } SizeableArray;
 
+// CE: Copies the values of the keys 0..cnt-1, the same as `sa_get` for each.
+void sa_get_first(SizeableArray** sa_ptr, int cnt, void* values);
+
 typedef bool (*SizeableArrayEnumerateCallback)(void* entry, int index);
 
 void sa_allocate(SizeableArray** sa_ptr, int size);
