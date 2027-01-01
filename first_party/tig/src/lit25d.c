@@ -958,8 +958,10 @@ static uint32_t* lit_snap[2];
 static size_t lit_snap_size[2];
 static float lit_snap_world[2][TIG_HD_FRAME_FLOATS];
 
-// One row of (texel, depth order) pairs.
-static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id, int n, int origin_y)
+// One row of (texel, depth order) pairs. Bodies and other things that lie flat
+// count as floor, but what the floor under them is made of (`below`, its texel)
+// is not theirs: they would be drawn as the grass they lie on.
+static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id, const uint32_t* below, int n, int origin_y)
 {
     int x = 0;
 
@@ -979,6 +981,7 @@ static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id,
     const __m128i water = _mm_set1_epi32(3 << 16);
     const __m128i soft = _mm_set1_epi32(3 << 18); // soft ground, painted water
     const __m128i top = _mm_set1_epi32((int)0x80000000u);
+    const __m128i not_soft = _mm_set1_epi32((int)~TIG_HD_SOFT);
 
     for (; x + 4 <= n; x += 4) {
         __m128i p = _mm_loadu_si128((const __m128i*)(g + x));
@@ -996,6 +999,12 @@ static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id,
             _mm_or_si128(_mm_and_si128(_mm_srli_epi32(p, 5), water),
                 _mm_and_si128(_mm_srli_epi32(p, 6), soft)));
 
+        __m128i texel = _mm_loadu_si128((const __m128i*)(id + x));
+        __m128i under = _mm_loadu_si128((const __m128i*)(below + x));
+        __m128i is_ground = _mm_or_si128(_mm_cmpeq_epi32(under, zero),
+            _mm_cmpeq_epi32(texel, _mm_and_si128(under, not_soft)));
+        floor_order = _mm_and_si128(floor_order, _mm_or_si128(is_ground, one));
+
         // Inside a room with its roof lifted: bit 20 of floors, 21 of the rest.
         __m128i lifted = _mm_or_si128(_mm_and_si128(is_floor, _mm_slli_epi32(p, 11)),
             _mm_andnot_si128(is_floor, _mm_slli_epi32(p, 10)));
@@ -1005,7 +1014,7 @@ static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id,
         order = _mm_or_si128(order, lifted);
         order = _mm_or_si128(_mm_and_si128(is_roof, roof_order), _mm_andnot_si128(is_roof, order));
         order = _mm_andnot_si128(is_none, order);
-        __m128i code = _mm_andnot_si128(is_none, _mm_loadu_si128((const __m128i*)(id + x)));
+        __m128i code = _mm_andnot_si128(is_none, texel);
 
         _mm_storeu_si128((__m128i*)(d + x * 2), _mm_unpacklo_epi32(code, order));
         _mm_storeu_si128((__m128i*)(d + x * 2 + 4), _mm_unpackhi_epi32(code, order));
@@ -1016,7 +1025,10 @@ static void lit_snapshot_row(uint32_t* d, const uint32_t* g, const uint32_t* id,
         uint32_t order = 0;
         uint32_t cls = (g[x] >> TIG_LIT25D_CLASS_SHIFT) & 15u;
         if (cls == 0) {
-            order = 1 | (((g[x] >> 21) & 3u) << 16) | (((g[x] >> 24) & 3u) << 18);
+            order = 1;
+            if (below[x] == 0 || id[x] == (below[x] & ~TIG_HD_SOFT)) {
+                order |= (((g[x] >> 21) & 3u) << 16) | (((g[x] >> 24) & 3u) << 18);
+            }
         } else if (cls == TIG_LIT25D_CLASS_ROOF) {
             order = 60000;
         } else if (cls != 15) {
@@ -1073,7 +1085,7 @@ static void lit_snapshot_part(int part, void* data)
         } else {
             SDL_memset(ground + x0, 0, (size_t)(x1 - x0) * 4);
         }
-        lit_snapshot_row(d + (size_t)x0 * 2, g + gx, id + gx, x1 - x0, lit_frame.origin_y);
+        lit_snapshot_row(d + (size_t)x0 * 2, g + gx, id + gx, ground + x0, x1 - x0, lit_frame.origin_y);
     }
 }
 
