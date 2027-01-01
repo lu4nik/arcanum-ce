@@ -7770,19 +7770,33 @@ bool AGapplyFireDmg(AnimRunInfo* run_info)
             combat.dam[DAMAGE_TYPE_FIRE] = dam;
         }
 
-        if ((parent_obj == OBJ_HANDLE_NULL || parent_obj != node->obj)
-            && critter_pc_leader_get(node->obj) != parent_obj) {
+        // The one who made the fire or ice is not hurt by it, and neither are
+        // the followers of a player character. Fire that nobody made (a
+        // campfire) hurts everybody.
+        //
+        // CE: The original does not spare the party of a follower: a storm made
+        // by one of them killed everybody else.
+        bool spared = false;
+        if (parent_obj != OBJ_HANDLE_NULL) {
+            int64_t leader_obj = critter_pc_leader_get(node->obj);
+            int64_t party_obj = critter_pc_leader_get(parent_obj);
+            spared = node->obj == parent_obj
+                || leader_obj == parent_obj
+                || (party_obj != OBJ_HANDLE_NULL && (node->obj == party_obj || leader_obj == party_obj));
+        }
+
+        if (!spared) {
             ai_attack(parent_obj, node->obj, LOUDNESS_NORMAL, 0);
 
-            if (combat_turn_based_is_active()
-                && run_info->cur_stack_data->params[AGDATA_SCRATCH_VAL6].data != combat_turn_based_turn_get()) {
+            // FIX: Once a turn in turn-based combat, every time otherwise.
+            if (!combat_turn_based_is_active()) {
+                combat_dmg(&combat);
+            } else if (run_info->cur_stack_data->params[AGDATA_SCRATCH_VAL6].data != combat_turn_based_turn_get()) {
                 update_turn = true;
                 combat.dam[DAMAGE_TYPE_NORMAL] *= 2;
                 combat.dam[DAMAGE_TYPE_FIRE] *= 2;
                 combat_dmg(&combat);
             }
-        } else {
-            combat_dmg(&combat);
         }
 
         node = node->next;
