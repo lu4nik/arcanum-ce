@@ -34,12 +34,25 @@ extern "C" {
 // Stores a sprite: its original pixels (w x h, RGBA) and the HD ones (3w x 3h,
 // RGBA). Returns the code of its top-left texel (+1 = next column, +1024 =
 // next row), or 0 when the atlas is full.
-uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd);
+// Characters (`moves`) fill pages of their own: a party on the move takes a new
+// picture with every step and would push the walls around it out.
+uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd, bool moves);
+
+// 40 MB of video memory each, at most 256.
+#ifdef _WIN32
+#define TIG_HD_PAGES 32
+#else
+#define TIG_HD_PAGES 12
+#endif
 
 // Out of room: gives up what is on this atlas page and goes on there.
-#define TIG_HD_PAGES 12
-void tig_hd_start_page(int page);
-int tig_hd_page(void);
+void tig_hd_start_page(int page, bool moves);
+// What is on the page: -1 nothing, 0 what stands still, 1 characters.
+int tig_hd_page_kind(int page);
+// The page being filled is not to be given up.
+bool tig_hd_page_open(int page);
+// The higher, the later it was begun.
+unsigned int tig_hd_page_age(int page);
 
 // Forgets all sprites.
 void tig_hd_reset(void);

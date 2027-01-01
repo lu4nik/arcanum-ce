@@ -341,6 +341,12 @@ target_link_libraries(arcanum-ce PUBLIC
     ${TIG_LIBRARY}
 )
 
+# A 32-bit program gets 2 GB on Windows unless it asks for 4. The picture cache
+# and HD sprites can fill 2.
+if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+    target_link_options(arcanum-ce PRIVATE "/LARGEADDRESSAWARE")
+endif()
+
 # SDL HID on Android requires C++ linker.
 if(ANDROID)
     enable_language(CXX)

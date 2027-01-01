@@ -2,6 +2,7 @@
 
 #include <tig/hd_sprites.h>
 #include <tig/lit25d.h>
+#include <tig/parallel.h>
 
 #include "game/gamelib.h"
 #include "game/highres_config.h"
@@ -29,6 +30,13 @@
 #define STBI_REALLOC(p, size) SDL_realloc(p, size)
 #define STBI_FREE(p) SDL_free(p)
 #include "../../first_party/tig/src/stb_image.h"
+
+// SDL_SSE2_INTRINSICS only says that the header is there: a 32-bit GCC build
+// has it too, but refuses the intrinsics unless SSE2 is on for the whole file.
+#if defined(_M_X64) || defined(__SSE2__) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#define LIT25D_SSE2 1
+#include <emmintrin.h>
+#endif
 
 static tig_window_handle_t lit25d_window = TIG_WINDOW_HANDLE_INVALID;
 static TigVideoBuffer* lit25d_gbuf;
@@ -258,7 +266,7 @@ static void lit25d_shift(TigVideoBuffer* buffer, const TigRect* area, int dx, in
             const uint32_t* src = (const uint32_t*)(base + (ptrdiff_t)(y + SDL_max(-dy, 0)) * data.pitch) + SDL_max(-dx, 0);
             uint32_t* dst = (uint32_t*)(base + (ptrdiff_t)(y + SDL_max(dy, 0)) * data.pitch) + SDL_max(dx, 0);
             int x = 0;
-#ifdef SDL_SSE2_INTRINSICS
+#ifdef LIT25D_SSE2
             // memmove is several times slower when it copies a few bytes back.
             if (dy == 0 && dx < 0) {
                 for (; x + 4 <= w; x += 4) {
@@ -272,6 +280,21 @@ static void lit25d_shift(TigVideoBuffer* buffer, const TigRect* area, int dx, in
     tig_video_buffer_unlock(buffer);
 }
 
+typedef struct LitShiftJob {
+    TigVideoBuffer* buffers[3];
+    TigRect areas[3];
+    int dx;
+    int dy;
+} LitShiftJob;
+
+static void lit25d_shift_part(int part, void* data)
+{
+    LitShiftJob* job = (LitShiftJob*)data;
+    if (job->buffers[part] != NULL) {
+        lit25d_shift(job->buffers[part], &job->areas[part], job->dx, job->dy);
+    }
+}
+
 // Mirrors tig_window_scroll for the G-buffer.
 void lit25d_scroll(int dx, int dy)
 {
@@ -282,14 +305,9 @@ void lit25d_scroll(int dx, int dy)
         return;
     }
 
-    lit25d_shift(lit25d_gbuf, &all, dx, dy);
-    // The margin of these two stays empty: they are read on the screen only.
-    if (lit25d_hdid != NULL) {
-        lit25d_shift(lit25d_hdid, &window, dx, dy);
-    }
-    if (lit25d_hdground != NULL) {
-        lit25d_shift(lit25d_hdground, &window, dx, dy);
-    }
+    // The margin of the last two stays empty: they are read on the screen only.
+    LitShiftJob job = { { lit25d_gbuf, lit25d_hdid, lit25d_hdground }, { all, window, window }, dx, dy };
+    tig_parallel(3, lit25d_shift_part, &job);
 
     // Stored anchors are relative to this origin, so moved pixels stay right.
     lit25d_origin_y += dy;
@@ -2341,8 +2359,9 @@ static LitHdSprite* lit25d_hd_find(tig_art_id_t art_id, const TigRect* rect)
     return sprite->state == LIT_HD_READY ? sprite : NULL;
 }
 
-// Gives up the atlas page with the least of it on the screen.
-static void lit25d_hd_free_page(void)
+// Gives up the atlas page with the least of it on the screen, to be filled with
+// characters (`moves`) or with what stands still.
+static void lit25d_hd_free_page(bool moves)
 {
     TigVideoBufferData data;
     int used[TIG_HD_PAGES] = { 0 };
@@ -2360,10 +2379,19 @@ static void lit25d_hd_free_page(void)
             }
         }
     }
-    for (int i = 1; i < TIG_HD_PAGES; i++) {
+    // Characters take from their own pages once they have half of them.
+    int num_moving = 0;
+    for (int page = 0; page < TIG_HD_PAGES; page++) {
+        num_moving += tig_hd_page_kind(page) == 1;
+    }
+    bool own_only = moves && num_moving >= TIG_HD_PAGES / 2;
+    for (int page = 0; page < TIG_HD_PAGES; page++) {
+        if (tig_hd_page_open(page) || (own_only && tig_hd_page_kind(page) != 1)) {
+            continue;
+        }
         // Oldest first among equals.
-        int page = (tig_hd_page() + i) % TIG_HD_PAGES;
-        if (best < 0 || used[page] < used[best]) {
+        if (best < 0 || used[page] < used[best]
+            || (used[page] == used[best] && tig_hd_page_age(page) < tig_hd_page_age(best))) {
             best = page;
         }
     }
@@ -2400,8 +2428,8 @@ static void lit25d_hd_free_page(void)
             sprite->ahead = false;
         }
     }
-    tig_hd_start_page(best);
-    tig_debug_printf("HD sprites: atlas page %d reused, %d of its pixels were in view\n", best, used[best]);
+    tig_debug_printf("HD sprites: atlas page %d (%s) reused, %d of its pixels were in view\n", best, tig_hd_page_kind(best) == 1 ? "characters" : "still", used[best]);
+    tig_hd_start_page(best, moves);
     if (used[best] != 0) {
         lit25d_hd_redraw = true;
     }
@@ -2449,10 +2477,11 @@ static void lit25d_hd_check_full(void)
             LitHdSprite* sprite = &lit25d_hd_sprites[job->slot];
             sprite->state = LIT_HD_MISSING;
             if (job->ok) {
-                uint32_t code = tig_hd_add(job->width, job->height, job->orig, job->hd);
+                bool moves = lit25d_hd_moves((tig_art_id_t)sprite->art);
+                uint32_t code = tig_hd_add(job->width, job->height, job->orig, job->hd, moves);
                 if (code == 0) {
-                    lit25d_hd_free_page();
-                    code = tig_hd_add(job->width, job->height, job->orig, job->hd);
+                    lit25d_hd_free_page(moves);
+                    code = tig_hd_add(job->width, job->height, job->orig, job->hd, moves);
                 }
                 if (code != 0) {
                     sprite->code = code;

@@ -1981,6 +1981,18 @@ static bool a_name_facade_has_water(tig_art_id_t aid)
     return false;
 }
 
+// Local experiment (lit25d): the bank of a river or the sea is laid in steps:
+// sw1 (dry stones), sw2 (wet stones), sw3 (stones under a little water), swr
+// (shallow water), dwr. All but the first sound of water, but stones must not
+// sway with the waves, nor those that show through on the tiles between sw3
+// and swr: a tile with any of them is land, and the waves die down before it.
+static bool a_name_tile_is_stony(int num)
+{
+    const char* name = num < num_outdoor_flippable_names ? outdoor_flippable_tile_names[num] : NULL;
+    return name != NULL
+        && (SDL_strncasecmp(name, "sw2", 3) == 0 || SDL_strncasecmp(name, "sw3", 3) == 0);
+}
+
 // Local experiment (lit25d): which of a tile's two terrains are water
 // (bits 0, 1), bit 2 if its first terrain is natural ground (grass, dirt),
 // bit 3 if both are: no straight edges, bit 4 for a facade or a
@@ -1990,6 +2002,7 @@ int a_name_tile_water_parts(tig_art_id_t aid)
 {
     int parts = 0;
     bool soft = true;
+    bool stony = false;
 
     // Facades (house fronts) are laid like tiles, but their ids tell nothing
     // about ground.
@@ -2016,6 +2029,9 @@ int a_name_tile_water_parts(tig_art_id_t aid)
         if (sound == TILE_SOUND_WATER) {
             parts |= 1 << k;
         }
+        if (type && flips[k] && a_name_tile_is_stony(nums[k])) {
+            stony = true;
+        }
         // Paving, kerbs, canal banks and planks are straight.
         uint8_t* flags = type
             ? (flips[k] ? outdoor_flippable_tile_flags : outdoor_non_flippable_tile_flags)
@@ -2025,6 +2041,9 @@ int a_name_tile_water_parts(tig_art_id_t aid)
         }
     }
 
+    if (stony) {
+        parts = 0;
+    }
     if (a_name_tile_is_natural(aid)) {
         parts |= 4;
     }

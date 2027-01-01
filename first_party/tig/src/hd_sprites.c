@@ -1,4 +1,5 @@
 #include "tig/hd_sprites.h"
+#include "tig/parallel.h"
 
 #include <string.h>
 
@@ -21,11 +22,19 @@ typedef struct HdUpload {
     struct HdUpload* next;
 } HdUpload;
 
-// Shelf packer, one page at a time.
-static int hd_page;
-static int hd_shelf_x;
-static int hd_shelf_y;
-static int hd_shelf_h;
+// Shelf packer, one open page for what stands still and one for characters.
+typedef struct HdShelf {
+    int page; // -1 = none yet
+    int x;
+    int y;
+    int h;
+} HdShelf;
+
+static HdShelf hd_shelf[2] = { { -1, 0, 0, 0 }, { -1, 0, 0, 0 } };
+static int hd_num_pages; // begun so far
+static signed char hd_page_moves[HD_PAGES];
+static unsigned int hd_page_begun[HD_PAGES];
+static unsigned int hd_begun;
 static int hd_count;
 static HdUpload* hd_uploads;
 static HdUpload** hd_uploads_tail = &hd_uploads;
@@ -55,9 +64,6 @@ static int hd_h;
 static bool hd_failed;
 static bool hd_enabled = true;
 
-// All pages have been used once; the caller picks the next one.
-static bool hd_wrapped;
-
 static void hd_drop_uploads(void)
 {
     while (hd_uploads != NULL) {
@@ -70,23 +76,35 @@ static void hd_drop_uploads(void)
     hd_uploads_tail = &hd_uploads;
 }
 
-void tig_hd_start_page(int page)
+void tig_hd_start_page(int page, bool moves)
 {
-    hd_page = page;
-    hd_shelf_x = hd_shelf_y = hd_shelf_h = 0;
-    hd_wrapped = true;
+    HdShelf* shelf = &hd_shelf[moves ? 1 : 0];
+    shelf->page = page;
+    shelf->x = shelf->y = shelf->h = 0;
+    hd_page_moves[page] = moves ? 1 : 0;
+    hd_page_begun[page] = ++hd_begun;
 }
 
-int tig_hd_page(void)
+int tig_hd_page_kind(int page)
 {
-    return hd_page;
+    return page < hd_num_pages ? hd_page_moves[page] : -1;
+}
+
+bool tig_hd_page_open(int page)
+{
+    return hd_shelf[0].page == page || hd_shelf[1].page == page;
+}
+
+unsigned int tig_hd_page_age(int page)
+{
+    return hd_page_begun[page];
 }
 
 void tig_hd_reset(void)
 {
-    hd_wrapped = false;
     hd_drop_uploads();
-    hd_page = hd_shelf_x = hd_shelf_y = hd_shelf_h = hd_count = 0;
+    hd_num_pages = hd_count = 0;
+    hd_shelf[0].page = hd_shelf[1].page = -1;
 }
 
 bool tig_hd_has_sprites(void)
@@ -99,27 +117,27 @@ bool tig_hd_wanted(void)
     return hd_enabled && hd_count > 0;
 }
 
-uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd)
+uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd, bool moves)
 {
     // One empty texel all around: outlines are read one game pixel past the
     // sprite's own box.
     int gw = w + 2;
     int gh = h + 2;
+    HdShelf* shelf = &hd_shelf[moves ? 1 : 0];
 
     if (w <= 0 || h <= 0 || w > TIG_HD_MAX_SIDE || h > TIG_HD_MAX_SIDE || hd_failed) {
         return 0;
     }
-    if (hd_shelf_x + gw > HD_PAGE) {
-        hd_shelf_x = 0;
-        hd_shelf_y += hd_shelf_h;
-        hd_shelf_h = 0;
+    if (shelf->x + gw > HD_PAGE) {
+        shelf->x = 0;
+        shelf->y += shelf->h;
+        shelf->h = 0;
     }
-    if (hd_shelf_y + gh > HD_PAGE) {
-        if (hd_wrapped || hd_page + 1 >= HD_PAGES) {
+    if (shelf->page < 0 || shelf->y + gh > HD_PAGE) {
+        if (hd_num_pages >= HD_PAGES) {
             return 0;
         }
-        hd_page++;
-        hd_shelf_x = hd_shelf_y = hd_shelf_h = 0;
+        tig_hd_start_page(hd_num_pages++, moves);
     }
 
     HdUpload* up = (HdUpload*)SDL_calloc(1, sizeof(*up));
@@ -140,17 +158,17 @@ uint32_t tig_hd_add(int w, int h, const uint8_t* orig, const uint8_t* hd)
     for (int y = 0; y < h * 3; y++) {
         memcpy(up->hd + ((size_t)(y + 3) * gw * 3 + 3) * 4, hd + (size_t)y * w * 3 * 4, (size_t)w * 3 * 4);
     }
-    up->page = hd_page;
-    up->x = hd_shelf_x;
-    up->y = hd_shelf_y;
+    up->page = shelf->page;
+    up->x = shelf->x;
+    up->y = shelf->y;
     up->w = gw;
     up->h = gh;
     *hd_uploads_tail = up;
     hd_uploads_tail = &up->next;
 
-    hd_shelf_x += gw;
-    if (gh > hd_shelf_h) {
-        hd_shelf_h = gh;
+    shelf->x += gw;
+    if (gh > shelf->h) {
+        shelf->h = gh;
     }
     hd_count++;
     return (uint32_t)(up->x + 1) | ((uint32_t)(up->y + 1) << 10) | ((uint32_t)up->page << 20);
@@ -332,14 +350,24 @@ static void hd_copy_to_texture(SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* tb,
 }
 
 // Sends the newly stored sprites to the atlas.
-static void hd_flush_uploads(SDL_GPUCopyPass* copy)
+// At most this much in one transfer buffer (one sprite may be larger): a 32-bit
+// program may not have a bigger piece of its address space left.
+#define HD_UPLOAD_BATCH (4u * 1024 * 1024)
+
+// Sends the first of the waiting sprites. False if there was no memory for it:
+// they stay in the list for the next frame. The game takes them for loaded, so
+// dropping them would leave their places in the atlas empty for good.
+static bool hd_flush_batch(SDL_GPUCopyPass* copy)
 {
     size_t size = 0;
-    for (HdUpload* u = hd_uploads; u != NULL; u = u->next) {
-        size += (size_t)u->w * (size_t)u->h * 40;
-    }
-    if (size == 0) {
-        return;
+    HdUpload* end = hd_uploads;
+    while (end != NULL) {
+        size_t n = (size_t)end->w * (size_t)end->h * 40;
+        if (size != 0 && size + n > HD_UPLOAD_BATCH) {
+            break;
+        }
+        size += n;
+        end = end->next;
     }
 
     SDL_GPUTransferBufferCreateInfo info;
@@ -348,27 +376,55 @@ static void hd_flush_uploads(SDL_GPUCopyPass* copy)
     info.size = (Uint32)size;
     SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(hd_device, &info);
     uint8_t* map = tb != NULL ? (uint8_t*)SDL_MapGPUTransferBuffer(hd_device, tb, false) : NULL;
-    if (map != NULL) {
-        size_t at = 0;
-        for (HdUpload* u = hd_uploads; u != NULL; u = u->next) {
-            size_t n = (size_t)u->w * (size_t)u->h * 4;
-            memcpy(map + at, u->orig, n);
-            memcpy(map + at + n, u->hd, n * 9);
-            at += n * 10;
+    if (map == NULL) {
+        if (tb != NULL) {
+            SDL_ReleaseGPUTransferBuffer(hd_device, tb);
         }
-        SDL_UnmapGPUTransferBuffer(hd_device, tb);
-        at = 0;
-        for (HdUpload* u = hd_uploads; u != NULL; u = u->next) {
-            size_t n = (size_t)u->w * (size_t)u->h * 4;
-            hd_copy_to_texture(copy, tb, (Uint32)at, hd_orig_tex, u->page, u->x, u->y, u->w, u->h);
-            hd_copy_to_texture(copy, tb, (Uint32)(at + n), hd_hd_tex, u->page, u->x * 3, u->y * 3, u->w * 3, u->h * 3);
-            at += n * 10;
+        return false;
+    }
+
+    size_t at = 0;
+    for (HdUpload* u = hd_uploads; u != end; u = u->next) {
+        size_t n = (size_t)u->w * (size_t)u->h * 4;
+        memcpy(map + at, u->orig, n);
+        memcpy(map + at + n, u->hd, n * 9);
+        at += n * 10;
+    }
+    SDL_UnmapGPUTransferBuffer(hd_device, tb);
+
+    at = 0;
+    while (hd_uploads != end) {
+        HdUpload* u = hd_uploads;
+        size_t n = (size_t)u->w * (size_t)u->h * 4;
+        hd_copy_to_texture(copy, tb, (Uint32)at, hd_orig_tex, u->page, u->x, u->y, u->w, u->h);
+        hd_copy_to_texture(copy, tb, (Uint32)(at + n), hd_hd_tex, u->page, u->x * 3, u->y * 3, u->w * 3, u->h * 3);
+        at += n * 10;
+        hd_uploads = u->next;
+        SDL_free(u->orig);
+        SDL_free(u->hd);
+        SDL_free(u);
+    }
+    if (hd_uploads == NULL) {
+        hd_uploads_tail = &hd_uploads;
+    }
+    SDL_ReleaseGPUTransferBuffer(hd_device, tb);
+    return true;
+}
+
+static void hd_flush_uploads(SDL_GPUCopyPass* copy)
+{
+    static bool failed;
+
+    while (hd_uploads != NULL) {
+        if (!hd_flush_batch(copy)) {
+            if (!failed) {
+                failed = true;
+                SDL_Log("HD sprites: no memory for an upload, trying again: %s", SDL_GetError());
+            }
+            return;
         }
+        failed = false;
     }
-    if (tb != NULL) {
-        SDL_ReleaseGPUTransferBuffer(hd_device, tb);
-    }
-    hd_drop_uploads();
 }
 
 static void hd_pass(SDL_GPUCommandBuffer* cmd, SDL_GPUGraphicsPipeline* pipeline, SDL_GPUTexture* target_tex, SDL_GPUTexture** textures, int num)
@@ -403,6 +459,20 @@ bool tig_hd_toggle(void)
     return hd_enabled;
 }
 
+typedef struct HdIdJob {
+    uint8_t* dst;
+    const uint8_t* src;
+    size_t size;
+} HdIdJob;
+
+static void hd_copy_ids_part(int part, void* data)
+{
+    HdIdJob* job = (HdIdJob*)data;
+    size_t from = job->size / TIG_PARALLEL_PARTS * (size_t)part;
+    size_t to = part + 1 < TIG_PARALLEL_PARTS ? job->size / TIG_PARALLEL_PARTS * (size_t)(part + 1) : job->size;
+    memcpy(job->dst + from, job->src + from, to - from);
+}
+
 SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* up, SDL_GPUTexture* lit, int w, int h)
 {
     TigRect rects[64];
@@ -429,7 +499,8 @@ SDL_GPUTexture* tig_hd_render(SDL_GPUDevice* device, SDL_GPUCommandBuffer* cmd, 
     if (map == NULL) {
         return up;
     }
-    memcpy(map, hd_ids, (size_t)w * (size_t)h * 12);
+    HdIdJob job = { (uint8_t*)map, (const uint8_t*)hd_ids, (size_t)w * (size_t)h * 12 };
+    tig_parallel(TIG_PARALLEL_PARTS, hd_copy_ids_part, &job);
     SDL_UnmapGPUTransferBuffer(device, hd_id_up);
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);

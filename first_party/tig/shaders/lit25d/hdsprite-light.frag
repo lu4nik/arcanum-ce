@@ -4,7 +4,8 @@
 // own sprite colour, averaged over a few pixels of the same sprite so the old
 // pixel grain does not come back. w = 0 where the frame does not look like
 // that sprite at all (something unmarked is drawn over it). On water w also
-// carries how much of it there is around.
+// carries how much of it there is around. A negative red marks a pixel with
+// nothing but its own sprite around it: the last pass looks no further there.
 layout(set = 2, binding = 0) uniform sampler2D u_lit;        // lit frame
 layout(set = 2, binding = 1) uniform usampler2D u_id;        // x = sprite texel, y = depth order
 layout(set = 2, binding = 2) uniform sampler2DArray u_orig;  // the sprites' original pixels
@@ -34,13 +35,25 @@ vec3 unveiled(ivec2 p) {
     return max(l.rgb - (1.0 - l.a) * u_veil.rgb, 0.0);
 }
 
+// open_water in lit25d-light.frag, number for number.
+float open_water(ivec2 p) {
+    float land = 0.0;
+    for (int k = 0; k < 24; k++) {
+        float r = 5.0 + float(k / 8) * 6.0;
+        float a = float(k) * 0.7853982 + float(k / 8) * 0.39;
+        ivec2 t = p + ivec2(floor(vec2(cos(a), sin(a) * 0.5) * r + 0.5));
+        if (id_at(t).y == 1u && ((texelFetch(u_id, t, 0).g >> 16) & 7u) == 4u) land += 1.0;
+    }
+    return 1.0 - smoothstep(0.0, 11.0, land);
+}
+
 // How much of the place around a shore pixel is water, 0..1 (the same idea as
 // shore_water in lit25d-light.frag). Bits of the depth order: 16 water, 17
 // shore, 19 painted (facades, piers).
 float water_part(ivec2 p) {
     uint bits = texelFetch(u_id, p, 0).g >> 16;
     if ((bits & 3u) == 0u) return 0.0;
-    if ((bits & 1u) != 0u && (bits & 8u) == 0u) return 1.0;
+    if ((bits & 1u) != 0u && (bits & 8u) == 0u) return open_water(p);
     bool painted = (bits & 8u) != 0u;
     float sum = 0.0;
     vec3 all = vec3(0.0);
@@ -96,6 +109,14 @@ void main() {
     // Glints on the waves are finer than the averaged light.
     float part = c.y == 1u ? water_part(p) : 0.0;
     miss *= mix(1.0, 0.45, part);
+    bool alone = true;
+    for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++) {
+            uint d = id_at(p + ivec2(i, j)).x;
+            if (d != 0u && shift_id(d, -ivec2(i, j)) != c.x) alone = false;
+        }
+    // The ratio itself is never 0 (see the 0.004 above).
+    if (alone) ratio.r = -ratio.r;
     // + 2 for every fifteenth of water around: how far the last pass moves it.
     frag = vec4(ratio, 1.0 - smoothstep(0.16, 0.32, miss / m) + 2.0 * floor(part * 15.0 + 0.5));
 }

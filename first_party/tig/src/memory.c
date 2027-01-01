@@ -427,7 +427,14 @@ void tig_memory_get_system_status(size_t* total, size_t* available)
 {
     // SDL exposes installed RAM in megabytes, but the original API had this
     // value in bytes.
-    *total = (size_t)SDL_GetSystemRAM() * 1024 * 1024;
+    uint64_t bytes = (uint64_t)SDL_GetSystemRAM() * 1024 * 1024;
+
+    // A 32-bit program has 4 GB at most for everything, however much there is
+    // (and the number of bytes would not fit).
+    if (sizeof(size_t) == 4 && bytes > 0x80000000u) {
+        bytes = 0x80000000u;
+    }
+    *total = (size_t)bytes;
 
     // SDL does not have API to get available RAM.
     *available = *total;

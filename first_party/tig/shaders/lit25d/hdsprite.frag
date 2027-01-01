@@ -149,9 +149,11 @@ vec4 wisps(vec2 at) {
     // Where they lie, and the torn shape of each.
     float where = noise(v / 256.0 - vec2(t * 0.022, t * 0.008) + warp * 0.7, 16.0);
     where += 0.16 * sin(t * 0.09 + 6.3 * noise(v / 512.0 + 5.0, 8.0) * 2.0);
+    float a = smoothstep(0.46, 0.84, where);
+    if (a <= 0.0) return vec4(0.0);
     vec2 s = v / 64.0 - vec2(t * 0.14, t * 0.05) + warp * 2.2;
     float shape = 0.62 * noise(s, 64.0) + 0.26 * noise(s * 2.0 + 7.0, 128.0) + 0.12 * noise(s * 4.0 + 11.0, 256.0);
-    float a = smoothstep(0.46, 0.84, where) * smoothstep(0.30, 0.78, shape);
+    a *= smoothstep(0.30, 0.78, shape);
     return vec4(mix(vec3(0.62, 0.65, 0.69), vec3(0.27, 0.33, 0.45), u_air.z), a);
 }
 
@@ -187,8 +189,9 @@ vec2 water_shift(vec2 v) {
     return clamp(vec2(grad.x, grad.y * 2.0) * 120.0, vec2(-2.5), vec2(2.5));
 }
 
-vec4 ratio_at(ivec2 p) { // without the part of water
+vec4 ratio_at(ivec2 p) { // without the part of water and the mark on red
     vec4 r = texelFetch(u_ratio, p, 0);
+    r.r = abs(r.r);
     r.w -= 2.0 * floor(r.w * 0.5);
     return r;
 }
@@ -236,6 +239,8 @@ float grain_at(uint id, ivec2 sub) {
 // board, and its light is spread over several pixels. Factor of the light.
 float wall_relief(ivec2 p3, uint id, float foot) {
     ivec2 p = p3 / 3;
+    float mid = height_at(p3, p, id);
+    if (mid < 0.0) return 1.0;
     vec2 at = (vec2(p3) + 0.5) / 3.0;
     vec2 pull = vec2(0.0);
     float all = 0.45; // what comes from everywhere
@@ -253,8 +258,6 @@ float wall_relief(ivec2 p3, uint id, float foot) {
         pull += a * d / sqrt(dot(d, d) + 24.0 * 24.0);
     }
     pull /= all;
-    float mid = height_at(p3, p, id);
-    if (mid < 0.0) return 1.0;
     // The slope, over a joint's width and over a stone's rounding.
     vec2 g = vec2(0.0);
     float around = 0.0;
@@ -332,8 +335,10 @@ void main() {
             uvec2 d = id_at(p + o);
             if (d.x == 0u || !((c.y == 1u && d.y == 1u) || d.x == shift_id(c.x, o))) continue;
             float w = ((k & 1) != 0 ? a.x : 1.0 - a.x) * ((k >> 1) != 0 ? a.y : 1.0 - a.y);
-            sum += w * ratio_at(p + o);
-            moved += w * floor(texelFetch(u_ratio, p + o, 0).w * 0.5) / 15.0;
+            vec4 r = texelFetch(u_ratio, p + o, 0);
+            float part = floor(r.w * 0.5);
+            sum += w * vec4(abs(r.r), r.gb, r.w - 2.0 * part);
+            moved += w * part / 15.0;
             veil += w * (1.0 - texelFetch(u_lit, p + o, 0).a);
             n += w;
         }
@@ -352,6 +357,7 @@ void main() {
     vec4 front = vec4(0.0);
     vec4 back = vec4(0.0);
     uint front_order = c.y;
+    if (c.x == 0u || texelFetch(u_ratio, p, 0).r > 0.0)
     for (int j = -1; j <= 1; j++)
         for (int i = -1; i <= 1; i++) {
             ivec2 o = ivec2(i, j);
