@@ -791,6 +791,7 @@ typedef enum TigVideoRedraw {
 } TigVideoRedraw;
 
 static bool tig_video_changed = true;
+static bool tig_video_moved;
 static Uint64 tig_video_effects_ns; // when all of it was drawn last
 static bool tig_video_effects_valid; // tig_video_sfx_texture is the lit frame
 static uint32_t* tig_video_drawn; // the game's frame it was made from
@@ -799,6 +800,11 @@ static size_t tig_video_drawn_size;
 void tig_video_frame_changed(void)
 {
     tig_video_changed = true;
+}
+
+void tig_video_frame_moved(void)
+{
+    tig_video_moved = true;
 }
 
 // Takes the squares of the frame that differ from the drawn one into it, and
@@ -913,6 +919,7 @@ static TigVideoRedraw tig_video_redraw(TigRect* rects, int max_rects, int* num_r
 
     SDL_Surface* surface = tig_video_state.surface;
     if (all
+        || tig_video_moved
         || !tig_video_effects_valid
         || tig_video_smooth != 3
         || tig_lit25d_mode() == 0
@@ -935,8 +942,10 @@ static TigVideoRedraw tig_video_redraw(TigRect* rects, int max_rects, int* num_r
 // Notes what the lit HD picture now shows.
 static void tig_video_redrawn(TigVideoRedraw redraw, bool valid, Uint64 started)
 {
-    tig_video_effects_valid = valid;
-    if (!valid || redraw != TIG_VIDEO_REDRAW_ALL) {
+    // No copy of a frame that is gone with the next step of the scroll; the
+    // first one that stays is drawn whole as well, and kept.
+    tig_video_effects_valid = valid && !tig_video_moved;
+    if (!tig_video_effects_valid || redraw != TIG_VIDEO_REDRAW_ALL) {
         return;
     }
     tig_video_effects_ns = started;
@@ -1053,6 +1062,7 @@ int tig_video_flip(void)
         tig_video_redrawn(redraw, direct && lit_texture != NULL, effects_start);
     }
     tig_video_changed = false;
+    tig_video_moved = false;
 
     // Local tweak: letterbox bars must stay black (the filter label leaves the
     // draw colour white).

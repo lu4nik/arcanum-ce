@@ -128,6 +128,8 @@ void tig_video_set_scale(int percent);
 // The game has drawn something since the last flip. Without it only the
 // effects (water, fire, trees) move, and they are drawn less often.
 void tig_video_frame_changed(void);
+// The view has moved: all of it is new, there is nothing to compare.
+void tig_video_frame_moved(void);
 // Local tweak: caps presented frames per second (0 = no cap).
 void tig_video_set_max_fps(int fps);
 
