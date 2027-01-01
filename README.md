@@ -15,6 +15,24 @@ Built on [Arcanum: Community Edition](https://github.com/alexbatalov/arcanum-ce)
 reimplementation of the engine that makes all of this possible; this is a modified build, free for
 non-commercial use under the same [Sustainable Use License](LICENSE.md).
 
+## Installing
+
+You need your own copy of the game (GOG or Steam).
+
+- **Windows:** download `arcanum-setup-windows-*.exe` from [Releases](../../releases/latest) and run it.
+- **Mac** (Apple Silicon, macOS 12+): download `arcanum-setup-macos-*.zip`, unpack it and open
+  Arcanum Setup. No Windows computer is needed: it also unpacks the game from the GOG installer.
+
+Tick what you want: the engine, the Ukrainian translation, the HD textures (3.9 GB). The installer
+downloads the newest versions, checks them, and keeps the files it replaces, so uninstalling puts the game
+back as it was. Run it again to update: your settings and saves stay.
+
+The installers are not signed. On Windows: SmartScreen → "More info" → "Run anyway". On a Mac: try to open it
+once, then System Settings → Privacy & Security → "Open Anyway". On Windows the installer lets ordinary users write to the
+game folder, because the game keeps its saves there; that permission stays after uninstalling.
+
+Installing by hand is described [below](#installing-by-hand-on-windows).
+
 ## Screenshots
 
 The original picture, and the same place with the HD textures and the optional 2.5D lighting and weather:
@@ -37,7 +55,8 @@ Running before and now, with smooth animation (at half speed; both have the HD t
 - **HD textures** (a separate free download, about 4 GB:
   [lu4nik/arcanum-hd](https://github.com/lu4nik/arcanum-hd)): the ground, walls, roofs, objects and
   characters at three times the original resolution, enlarged by AI from the game's own art. They are
-  drawn with the 2.5D lighting on. Options › Video › HD Graphics or **F9**.
+  drawn with the 2.5D lighting on. Options › Video › HD Graphics or **F9**. Only the parts of the
+  picture that change are drawn anew, which spares the graphics card.
 - **Smooth animation:** characters and projectiles glide between animation steps instead of jerking
   from one to the next, and the map scrolls evenly in every frame. The HD textures add in-between poses for the
   characters. Only the picture changes: the rules and the pace of the game are the same.
@@ -77,6 +96,8 @@ Running before and now, with smooth animation (at half speed; both have the HD t
 - **Two-finger trackpad panning** of the map (the wheel still scrolls lists over interface windows).
 - **Ctrl+click** moves an item to the other side in loot, barter and steal windows (same as a right
   click, which is awkward on a trackpad).
+- **Lighter on the processor:** in our tests characters looking around in a crowd take about a fifth of the
+  time they did, with the same decisions.
 - **Autosave** every few minutes into two rotating slots, never over the F7 quick save. See `AutoSave`.
   Quick saves and autosaves are labelled with the time; dialogue replies can be picked with 1–5.
 - **Cyrillic text input** (cp1251): save names, character name and map notes can be typed in Ukrainian.
@@ -90,7 +111,7 @@ Tested on macOS (Apple Silicon) with the GOG version, Unofficial Arcanum Patch 2
 translation. A Windows build (32-bit, built by GitHub Actions) is attached to releases too; it gets
 a shorter check, so feedback is welcome.
 
-## Running it on Windows
+## Installing by hand on Windows
 
 Download `arcanum-ce-windows-x86-*.zip` from [Releases](../../releases) and copy `arcanum-ce.exe`
 and the `HighRes` folder into the game folder, next to the original `Arcanum.exe`, then start
@@ -99,7 +120,7 @@ and the `HighRes` folder into the game folder, next to the original `Arcanum.exe
 When updating, `HighRes/config.ini` and `HighRes/gamepad.bmp` are replaced: keep your own `config.ini`,
 and copy the button chart of a translation back.
 
-## Running it on a Mac
+## Installing by hand on a Mac
 
 1. You need your own copy of the game (GOG or Steam). Extract the Windows game files, for example
    from the GOG installer with [innoextract](https://constexpr.org/innoextract/)
@@ -107,7 +128,8 @@ and copy the button chart of a translation back.
    game folder at, say, `/Applications/Arcanum`.
 2. Download `arcanum-ce-macos-*.zip` from [Releases](../../releases) and copy its contents into the
    game folder: `Arcanum Community Edition.app`, `HighRes/config.ini`, `HighRes/shaders/`.
-3. The app is not notarized by Apple: the first time, right-click it → **Open**, or run
+3. The app is not notarized by Apple: try to open it once, then System Settings → Privacy & Security →
+   **Open Anyway** (on macOS 14 and older: right-click → **Open**), or run
    `xattr -dr com.apple.quarantine "/Applications/Arcanum/Arcanum Community Edition.app"`.
 4. Optional: the Unofficial Arcanum Patch data files and a translation are installed into the same
    folder as on Windows.

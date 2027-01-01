@@ -11,6 +11,10 @@ The fork is played and tested on a Mac; this Windows build is compiled by
 GitHub Actions from the same source and gets a shorter check on Windows.
 Feedback welcome. You need your own copy of the game (GOG or Steam).
 
+The easy way is the installer, arcanum-setup-windows-*.exe, at
+https://github.com/lu4nik/arcanum-ce/releases/latest: it finds the game and puts
+the engine, the Ukrainian translation and the HD textures into it. By hand:
+
 1. Copy arcanum-ce.exe and the HighRes folder into the game folder (next to
    the original Arcanum.exe). Nothing of the original is replaced.
    Updating: HighRes\config.ini and HighRes\gamepad.bmp are replaced, so keep
